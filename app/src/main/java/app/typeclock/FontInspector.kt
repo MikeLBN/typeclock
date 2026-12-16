@@ -35,6 +35,12 @@ object FontInspector {
     }
 
     fun parse(b: ByteBuffer, index: Int = 0): FontInfo? = try {
+        parseOrNull(b, index)
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun parseOrNull(b: ByteBuffer, index: Int): FontInfo? {
         b.order(ByteOrder.BIG_ENDIAN)
         var faces = 1
         var base = 0
@@ -44,24 +50,19 @@ object FontInspector {
             base = b.getInt(12 + 4 * index.coerceIn(0, faces - 1))
         }
         val ver = b.getInt(base)
-        if (ver != V1 && ver != OTTO && ver != TRUE) {
-            null
-        } else {
-            val numTables = u16(b, base + 4)
-            val tables = HashMap<String, Int>()
-            for (t in 0 until numTables) {
-                val r = base + 12 + 16 * t
-                tables[tag(b, r)] = b.getInt(r + 8)
-            }
-            val names = tables["name"]?.let { runCatching { names(b, it) }.getOrNull() } ?: emptyMap()
-            val axes = tables["fvar"]?.let { runCatching { axes(b, it, names) }.getOrNull() } ?: emptyList()
-            val feats = sortedSetOf<String>()
-            tables["GSUB"]?.let { runCatching { feats += features(b, it) } }
-            tables["GPOS"]?.let { runCatching { feats += features(b, it) } }
-            FontInfo(names[4] ?: names[1], faces, axes, feats.toList())
+        if (ver != V1 && ver != OTTO && ver != TRUE) return null
+        val numTables = u16(b, base + 4)
+        val tables = HashMap<String, Int>()
+        for (t in 0 until numTables) {
+            val r = base + 12 + 16 * t
+            tables[tag(b, r)] = b.getInt(r + 8)
         }
-    } catch (e: Exception) {
-        null
+        val names = tables["name"]?.let { runCatching { names(b, it) }.getOrNull() } ?: emptyMap()
+        val axes = tables["fvar"]?.let { runCatching { axes(b, it, names) }.getOrNull() } ?: emptyList()
+        val feats = sortedSetOf<String>()
+        tables["GSUB"]?.let { runCatching { feats += features(b, it) } }
+        tables["GPOS"]?.let { runCatching { feats += features(b, it) } }
+        return FontInfo(names[4] ?: names[1], faces, axes, feats.toList())
     }
 
     private fun u16(b: ByteBuffer, at: Int) = b.getShort(at).toInt() and 0xFFFF
