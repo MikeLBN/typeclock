@@ -1,0 +1,554 @@
+package app.typeclock
+
+import android.appwidget.AppWidgetManager
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.graphics.Bitmap
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.ZonedDateTime
+import kotlin.concurrent.thread
+import kotlin.math.roundToInt
+
+class EditorActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val id = intent?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+            ?: AppWidgetManager.INVALID_APPWIDGET_ID
+        if (id == AppWidgetManager.INVALID_APPWIDGET_ID) {
+            finish()
+            return
+        }
+        // the widget is always kept: going back simply keeps what was set so far
+        setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
+        val initial = WidgetUpdater.styleFor(this, id)
+        val app = applicationContext
+        thread {
+            if (Store.load(app, id) == null) Store.save(app, id, initial)
+            WidgetUpdater.update(app, id)
+            Ticker.schedule(app)
+        }
+        setContent { AppTheme { EditorScreen(id, initial, onDone = { finish() }) } }
+    }
+}
+
+private val clockPresets = listOf("HH:mm", "H:mm", "h:mm", "h:mm a", "HH\nmm", "HH.mm", "HH mm", "hh:mm")
+private val datePresets = listOf(
+    "EEEE, d MMMM", "EEE d MMM", "d MMMM yyyy", "dd.MM.yyyy", "EEEE", "LLLL", "d", "EEE\nd", "EEEE d LLLL",
+)
+
+private const val FORMAT_HELP = """HH  hour 00–23      H  hour 0–23
+hh  hour 01–12      h  hour 1–12
+mm  minutes         a  AM / PM
+EEEE  Wednesday     EEE  Wed     EEEEE  W
+d  16    dd  16     D  day of the year
+MMMM  December (inside a date, e.g. Polish "grudnia")
+LLLL  December (on its own, e.g. Polish "grudzień")
+MMM  Dec    MM  12    yyyy  2026    yy  26
+w  week of the year    Q  quarter
+'text'  your own words, in single quotes
+''  a single quote
+New line (or \n) puts the rest on its own line.
+Seconds work but the widget redraws once a minute."""
+
+@Composable
+fun EditorScreen(id: Int, initial: WidgetStyle, onDone: () -> Unit) {
+    val ctx = LocalContext.current
+    val app = ctx.applicationContext
+    val scope = rememberCoroutineScope()
+    var style by remember { mutableStateOf(initial) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var fontsVersion by remember { mutableIntStateOf(0) }
+    var importFor by remember { mutableIntStateOf(0) }
+    var menu by remember { mutableStateOf(false) }
+    var previewBg by rememberSaveable { mutableIntStateOf(0) }
+    val kind = remember { WidgetUpdater.kindOf(ctx, id) }
+    val size = remember { WidgetUpdater.sizeDp(ctx, id) }
+    val density = LocalDensity.current.density
+
+    // save and redraw the real widget shortly after each change
+    LaunchedEffect(style) {
+        delay(300)
+        withContext(Dispatchers.IO) {
+            Store.save(app, id, style)
+            WidgetUpdater.update(app, id)
+        }
+    }
+
+    val now by produceState(ZonedDateTime.now()) {
+        while (true) {
+            delay(60_000L - System.currentTimeMillis() % 60_000L + 100L)
+            value = ZonedDateTime.now()
+        }
+    }
+    val preview by produceState<Bitmap?>(null, style, now, fontsVersion) {
+        value = withContext(Dispatchers.Default) {
+            runCatching {
+                Renderer.render(app, style, now, (size.first * density).roundToInt(), (size.second * density).roundToInt(), density)
+            }.getOrNull()
+        }
+    }
+
+    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { Fonts.import(app, uri) } }
+            result.onSuccess { ref ->
+                fontsVersion++
+                style = if (importFor == 0) style.copy(clock = style.clock.withFont(ref))
+                else style.copy(date = style.date.withFont(ref))
+                Toast.makeText(ctx, "Font added: ${Fonts.label(app, ref)}", Toast.LENGTH_SHORT).show()
+            }.onFailure { Toast.makeText(ctx, it.message ?: "Couldn't add that font", Toast.LENGTH_LONG).show() }
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("${kind.title} widget") },
+                navigationIcon = { IconButton(onClick = onDone) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                actions = {
+                    TextButton(onClick = onDone) { Text("Done") }
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("Copy style") }, onClick = {
+                            menu = false
+                            ctx.getSystemService(ClipboardManager::class.java)
+                                ?.setPrimaryClip(ClipData.newPlainText("Typeclock style", StyleJson.encode(style)))
+                            Toast.makeText(ctx, "Style copied. Paste it into another widget.", Toast.LENGTH_SHORT).show()
+                        })
+                        DropdownMenuItem(text = { Text("Paste style") }, onClick = {
+                            menu = false
+                            val clip = ctx.getSystemService(ClipboardManager::class.java)?.primaryClip
+                            val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()
+                            val pasted = text?.let { StyleJson.decode(it) }
+                            if (pasted != null) style = pasted
+                            else Toast.makeText(ctx, "The clipboard doesn't hold a Typeclock style", Toast.LENGTH_SHORT).show()
+                        })
+                        DropdownMenuItem(text = { Text("Reset to default") }, onClick = {
+                            menu = false
+                            style = defaultStyle(kind)
+                        })
+                    }
+                },
+            )
+        },
+    ) { pad ->
+        Column(Modifier.padding(pad).fillMaxSize().imePadding()) {
+            PreviewArea(preview, size, previewBg) { previewBg = it }
+            TabRow(selectedTabIndex = tab) {
+                listOf("Clock", "Date", "Layout").forEachIndexed { i, t ->
+                    Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) })
+                }
+            }
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                Spacer(Modifier.height(6.dp))
+                when (tab) {
+                    0 -> ElementEditor(style.clock, true, fontsVersion, now,
+                        onChange = { style = style.copy(clock = it) },
+                        onImport = { importFor = 0; importer.launch(arrayOf("*/*")) })
+                    1 -> ElementEditor(style.date, false, fontsVersion, now,
+                        onChange = { style = style.copy(date = it) },
+                        onImport = { importFor = 1; importer.launch(arrayOf("*/*")) })
+                    else -> LayoutEditor(style.layout) { style = style.copy(layout = it) }
+                }
+                Spacer(Modifier.height(40.dp))
+            }
+        }
+    }
+}
+
+fun ElementStyle.withFont(ref: String) = copy(font = ref, ttcIndex = 0, axes = emptyMap(), features = emptyMap())
+
+private val previewBackgrounds = listOf("Dark", "Light", "Colourful")
+
+@Composable
+private fun PreviewArea(bmp: Bitmap?, size: Pair<Float, Float>, bg: Int, onBg: (Int) -> Unit) {
+    val brush = when (bg) {
+        1 -> Brush.linearGradient(listOf(Color(0xFFECEFF4), Color(0xFFCFD8E3)))
+        2 -> Brush.linearGradient(listOf(Color(0xFF3A1C71), Color(0xFFD76D77), Color(0xFFFFAF7B)))
+        else -> Brush.linearGradient(listOf(Color(0xFF1B2430), Color(0xFF0E1116)))
+    }
+    Column(Modifier.fillMaxWidth().background(brush).padding(12.dp)) {
+        Box(Modifier.fillMaxWidth().height(190.dp), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.aspectRatio(size.first / size.second, matchHeightConstraintsFirst = size.first / size.second < 2f)
+                    .border(1.dp, Color(0x55FFFFFF)),
+            ) {
+                if (bmp != null) {
+                    Image(bmp.asImageBitmap(), "Widget preview", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            previewBackgrounds.forEachIndexed { i, name ->
+                FilterChip(selected = bg == i, onClick = { onBg(i) }, label = { Text(name, fontSize = 12.sp) })
+            }
+        }
+    }
+}
+
+@Composable
+fun ElementEditor(
+    s: ElementStyle,
+    isClock: Boolean,
+    fontsVersion: Int,
+    now: ZonedDateTime,
+    onChange: (ElementStyle) -> Unit,
+    onImport: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val info = remember(s.font, s.ttcIndex, fontsVersion) { Fonts.info(ctx, s.font, s.ttcIndex) }
+    var picking by remember { mutableStateOf(false) }
+    var showHelp by remember { mutableStateOf(false) }
+    val what = if (isClock) "clock" else "date"
+
+    Section("Text", initiallyOpen = true) {
+        SwitchRow("Show the $what", s.visible) { onChange(s.copy(visible = it)) }
+        val err = remember(s.format) { Formats.error(s.format) }
+        OutlinedTextField(
+            value = s.format,
+            onValueChange = { onChange(s.copy(format = it)) },
+            label = { Text("Format") },
+            isError = err != null,
+            supportingText = {
+                Text(err ?: ("Shows: " + Formats.format(s.format, s.locale, s.textCase, now).replace("\n", " ↵ ")))
+            },
+            textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
+            modifier = Modifier.fillMaxWidth(),
+            maxLines = 4,
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            (if (isClock) clockPresets else datePresets).forEach { p ->
+                SuggestionChip(onClick = { onChange(s.copy(format = p)) }, label = { Text(p.replace("\n", "↵")) })
+            }
+        }
+        TextButton(onClick = { showHelp = !showHelp }) { Text(if (showHelp) "Hide format codes" else "Format codes") }
+        if (showHelp) {
+            Text(FORMAT_HELP, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+        }
+        OutlinedTextField(
+            value = s.locale,
+            onValueChange = { onChange(s.copy(locale = it.trim())) },
+            label = { Text("Language for names") },
+            placeholder = { Text("Phone language") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None),
+        )
+        Choice(null, listOf("" to "Phone", "en" to "English", "en-GB" to "English (UK)", "pl" to "Polski", "de" to "Deutsch"), s.locale) {
+            onChange(s.copy(locale = it))
+        }
+        Choice("Letter case", listOf(TextCase.AS_IS to "As is", TextCase.UPPER to "UPPER", TextCase.LOWER to "lower", TextCase.TITLE to "Title"), s.textCase) {
+            onChange(s.copy(textCase = it))
+        }
+    }
+
+    Section("Font", initiallyOpen = true) {
+        val family = remember(s.font, s.ttcIndex, fontsVersion) { FontFamily(Fonts.base(ctx, s.font, s.ttcIndex)) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(Fonts.label(ctx, s.font, s.ttcIndex), style = MaterialTheme.typography.bodySmall)
+                Text("12:45 Wed", fontFamily = family, fontSize = 26.sp, maxLines = 1)
+            }
+            Button(onClick = { picking = true }) { Text("Change") }
+        }
+        val faces = info?.faceCount ?: 1
+        if (faces > 1) {
+            ValueSlider("Face in this collection", s.ttcIndex.toFloat(), 0f..(faces - 1).toFloat(), steps = (faces - 2).coerceAtLeast(0), decimals = 0,
+                onChange = { onChange(s.copy(ttcIndex = it.roundToInt(), axes = emptyMap())) })
+        }
+        ValueSlider("Size", s.size, 4f..240f, unit = " dp", decimals = 0, default = if (isClock) DefaultClock.size else DefaultDate.size,
+            onChange = { onChange(s.copy(size = it)) })
+        val wAxis = info?.axes?.firstOrNull { it.tag == "wght" && it.max > it.min }
+        if (wAxis != null) {
+            ValueSlider("Weight (variable)", s.weight.toFloat(), wAxis.min..wAxis.max, decimals = 0, default = wAxis.default,
+                onChange = { onChange(s.copy(weight = it.roundToInt())) })
+        } else {
+            ValueSlider("Weight", s.weight.toFloat(), 100f..900f, steps = 7, decimals = 0, default = 400f,
+                onChange = { onChange(s.copy(weight = it.roundToInt())) })
+        }
+        val hasItal = info?.axes?.any { it.tag == "ital" } == true
+        SwitchRow("Italic", s.italic, if (hasItal) "Uses the font's italic axis" else "Uses the italic style if the font has one, otherwise leans the letters") {
+            onChange(s.copy(italic = it))
+        }
+        SwitchRow("Fake bold", s.fakeBold, "Thickens any font, even one without a bold") { onChange(s.copy(fakeBold = it)) }
+    }
+
+    Section("Variable axes") {
+        val axes = info?.axes.orEmpty().filter { it.tag != "wght" && it.tag != "ital" }
+        if (info?.axes.isNullOrEmpty()) {
+            Hint("This font has no variable axes. Variable fonts (for example Roboto Flex, Recursive or Inter) get a slider for each axis here. You can still set an axis by its tag below.")
+        }
+        axes.forEach { a ->
+            val range = if (a.max > a.min) a.min..a.max else a.min..(a.min + 1f)
+            ValueSlider(
+                "${a.name} (${a.tag})" + if (a.hidden) " · hidden" else "",
+                s.axes[a.tag] ?: a.default, range,
+                default = a.default,
+                decimals = if (a.max - a.min > 20f) 0 else 2,
+                onChange = { onChange(s.copy(axes = s.axes + (a.tag to it))) },
+            )
+        }
+        val known = info?.axes.orEmpty().map { it.tag }.toSet()
+        s.axes.filterKeys { it !in known }.forEach { (tag, v) ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("'$tag' ${fmtNum(v, 2)}", Modifier.weight(1f), fontFamily = FontFamily.Monospace)
+                TextButton(onClick = { onChange(s.copy(axes = s.axes - tag)) }) { Text("Remove") }
+            }
+        }
+        AddPair("wdth", "100", "Add") { tag, v -> onChange(s.copy(axes = s.axes + (tag to v))) }
+    }
+
+    Section("OpenType features") {
+        var showAll by remember { mutableStateOf(false) }
+        val own = info?.features.orEmpty()
+        val tags = (if (own.isNotEmpty()) own else FeatureNames.common) + s.features.keys.filter { it !in own && it !in FeatureNames.common }
+        val hasTechnical = tags.any { it in FeatureNames.technical }
+        Hint(
+            (if (own.isNotEmpty()) "Features in this font." else "Common features (this font's own list isn't known, so some may do nothing).") +
+                " Tap once for on, again for off, again for the font's default."
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            tags.distinct().filter { showAll || it !in FeatureNames.technical || it in s.features }.forEach { tag ->
+                val st = s.features[tag]
+                val name = FeatureNames.name(tag)
+                val state = when (st) { null -> ""; 0 -> " · off"; 1 -> " · on"; else -> " · $st" }
+                FilterChip(
+                    selected = st != null,
+                    onClick = {
+                        val next = when (st) { null -> 1; 0 -> null; else -> 0 }
+                        onChange(s.copy(features = if (next == null) s.features - tag else s.features + (tag to next)))
+                    },
+                    label = { Text(tag + (if (name != null) " $name" else "") + state) },
+                )
+            }
+        }
+        if (hasTechnical) {
+            TextButton(onClick = { showAll = !showAll }) { Text(if (showAll) "Hide shaping features" else "Show shaping features too") }
+        }
+        OutlinedTextField(
+            value = s.extraFeatures,
+            onValueChange = { onChange(s.copy(extraFeatures = it)) },
+            label = { Text("More feature settings") },
+            placeholder = { Text("'cv05' 2, 'ss03' 1") },
+            supportingText = { Text("For values above 1, e.g. which alternate of a character variant") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+
+    Section("Spacing and shape") {
+        ValueSlider("Letter spacing", s.letterSpacing, -0.3f..1f, decimals = 2, unit = " em", default = 0f,
+            onChange = { onChange(s.copy(letterSpacing = it)) })
+        ValueSlider("Line height (for formats with a new line)", s.lineHeight, 0.4f..2.5f, decimals = 2, unit = "×", default = 1f,
+            onChange = { onChange(s.copy(lineHeight = it)) })
+        ValueSlider("Width (stretch)", s.scaleX, 0.3f..3f, decimals = 2, unit = "×", default = 1f,
+            onChange = { onChange(s.copy(scaleX = it)) })
+        ValueSlider("Slant", s.slant, -1f..1f, decimals = 2, default = 0f,
+            onChange = { onChange(s.copy(slant = it)) })
+        SwitchRow("Trim to the letters", s.tightBounds, "Measures the drawn letters instead of the font's full line height, so gaps are exact") {
+            onChange(s.copy(tightBounds = it))
+        }
+    }
+
+    Section("Colour") {
+        SwitchRow("Fill the letters", s.fillEnabled, "Off with an outline gives hollow letters") { onChange(s.copy(fillEnabled = it)) }
+        Choice(null, listOf(FillMode.SOLID to "Solid", FillMode.GRADIENT to "Gradient"), s.fillMode) { onChange(s.copy(fillMode = it)) }
+        ColorRow(if (s.fillMode == FillMode.GRADIENT) "First colour" else "Colour", s.color) { onChange(s.copy(color = it)) }
+        if (s.fillMode == FillMode.GRADIENT) {
+            ColorRow("Second colour", s.color2) { onChange(s.copy(color2 = it)) }
+            ValueSlider("Angle (0° left to right, 90° top to bottom)", s.gradientAngle, 0f..360f, decimals = 0, unit = "°", default = 90f,
+                onChange = { onChange(s.copy(gradientAngle = it)) })
+        }
+        ValueSlider("Opacity", s.opacity, 0f..1f, decimals = 2, default = 1f, onChange = { onChange(s.copy(opacity = it)) })
+    }
+
+    Section("Outline") {
+        ValueSlider("Width", s.strokeWidth, 0f..20f, decimals = 1, unit = " dp", default = 0f, onChange = { onChange(s.copy(strokeWidth = it)) })
+        ColorRow("Colour", s.strokeColor) { onChange(s.copy(strokeColor = it)) }
+    }
+
+    Section("Shadow and glow") {
+        Hint("A blur with no offset gives a glow.")
+        ValueSlider("Blur", s.shadowRadius, 0f..25f, decimals = 1, unit = " dp", default = 0f, onChange = { onChange(s.copy(shadowRadius = it)) })
+        ValueSlider("Move right", s.shadowDx, -30f..30f, decimals = 1, unit = " dp", default = 0f, onChange = { onChange(s.copy(shadowDx = it)) })
+        ValueSlider("Move down", s.shadowDy, -30f..30f, decimals = 1, unit = " dp", default = 0f, onChange = { onChange(s.copy(shadowDy = it)) })
+        ColorRow("Colour", s.shadowColor) { onChange(s.copy(shadowColor = it)) }
+    }
+
+    Section("Position") {
+        Choice("Line up", listOf(Align.START to "Left", Align.CENTER to "Centre", Align.END to "Right"), s.align) { onChange(s.copy(align = it)) }
+        Hint("Lines up the lines of a multi-line format, and this ${what} against the other one when they're stacked.")
+        ValueSlider("Nudge right", s.offsetX, -300f..300f, decimals = 0, unit = " dp", default = 0f, onChange = { onChange(s.copy(offsetX = it)) })
+        ValueSlider("Nudge down", s.offsetY, -300f..300f, decimals = 0, unit = " dp", default = 0f, onChange = { onChange(s.copy(offsetY = it)) })
+    }
+
+    if (picking) {
+        FontPickerDialog(
+            current = s.font,
+            version = fontsVersion,
+            onDismiss = { picking = false },
+            onPick = { onChange(s.withFont(it)); picking = false },
+            onImport = { picking = false; onImport() },
+        )
+    }
+}
+
+@Composable
+fun FontPickerDialog(current: String, version: Int, onDismiss: () -> Unit, onPick: (String) -> Unit, onImport: () -> Unit) {
+    val ctx = LocalContext.current
+    val mine = remember(version) { Fonts.imported(ctx) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Font") },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 460.dp)) {
+                item { Text("Your fonts", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(vertical = 6.dp)) }
+                if (mine.isEmpty()) item { Hint("None yet. Add a .ttf or .otf file with \"Add font file\".") }
+                items(mine) { ref -> FontRow(ref, ref == current) { onPick(ref) } }
+                item { Text("Android fonts", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(vertical = 6.dp)) }
+                items(Fonts.families.map { "sys:$it" }) { ref -> FontRow(ref, ref == current) { onPick(ref) } }
+            }
+        },
+        confirmButton = { TextButton(onClick = onImport) { Text("Add font file") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
+}
+
+@Composable
+private fun FontRow(ref: String, selected: Boolean, onClick: () -> Unit) {
+    val ctx = LocalContext.current
+    val family = remember(ref) { FontFamily(Fonts.base(ctx, ref)) }
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(selected = selected, onClick = onClick)
+        Column {
+            Text(Fonts.label(ctx, ref), style = MaterialTheme.typography.bodySmall)
+            Text("12:45 Wednesday", fontFamily = family, fontSize = 22.sp, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+fun LayoutEditor(l: LayoutStyle, onChange: (LayoutStyle) -> Unit) {
+    Section("Arrangement", initiallyOpen = true) {
+        Choice(
+            null,
+            listOf(
+                Stack.CLOCK_ABOVE to "Clock above date", Stack.DATE_ABOVE to "Date above clock",
+                Stack.CLOCK_LEFT to "Clock left of date", Stack.DATE_LEFT to "Date left of clock",
+                Stack.OVERLAP to "On top of each other",
+            ),
+            l.stack,
+        ) { onChange(l.copy(stack = it)) }
+        ValueSlider("Gap", l.gap, -60f..120f, decimals = 0, unit = " dp", default = 6f, onChange = { onChange(l.copy(gap = it)) })
+        Choice("Side by side or on top: line up", listOf(Align.START to "Top", Align.CENTER to "Middle", Align.END to "Bottom"), l.crossAlign) {
+            onChange(l.copy(crossAlign = it))
+        }
+        Hint("When stacked, each one's own Line up setting (Clock and Date tabs, Position) decides left, centre or right.")
+    }
+    Section("Size and place in the widget", initiallyOpen = true) {
+        Choice(null, listOf(ScaleMode.FIXED to "Keep my sizes", ScaleMode.SHRINK to "Shrink to fit", ScaleMode.FILL to "Fill the widget"), l.scaleMode) {
+            onChange(l.copy(scaleMode = it))
+        }
+        Hint(
+            when (l.scaleMode) {
+                ScaleMode.FIXED -> "Sizes stay exactly as set; anything bigger than the widget is cut off."
+                ScaleMode.SHRINK -> "Sizes stay as set, but everything shrinks together if the widget is too small."
+                ScaleMode.FILL -> "Everything grows or shrinks together to fill the widget; your sizes set the proportions."
+            }
+        )
+        Choice("Across", listOf(Align.START to "Left", Align.CENTER to "Centre", Align.END to "Right"), l.hAlign) { onChange(l.copy(hAlign = it)) }
+        Choice("Up and down", listOf(Align.START to "Top", Align.CENTER to "Middle", Align.END to "Bottom"), l.vAlign) { onChange(l.copy(vAlign = it)) }
+        ValueSlider("Padding", l.padding, 0f..60f, decimals = 0, unit = " dp", default = 8f, onChange = { onChange(l.copy(padding = it)) })
+    }
+    Section("Background") {
+        val on = android.graphics.Color.alpha(l.bgColor) > 0
+        SwitchRow("Background", on) { onChange(l.copy(bgColor = if (it) 0x88000000.toInt() else 0)) }
+        if (on) {
+            ColorRow("Colour", l.bgColor) { onChange(l.copy(bgColor = it)) }
+            ValueSlider("Corner radius", l.bgRadius, 0f..80f, decimals = 0, unit = " dp", default = 24f, onChange = { onChange(l.copy(bgRadius = it)) })
+        }
+    }
+    Section("When tapped") {
+        Choice(
+            null,
+            listOf(TapAction.ALARMS to "Open alarms", TapAction.CALENDAR to "Open calendar", TapAction.EDIT to "Edit this widget", TapAction.NONE to "Nothing"),
+            l.tapAction,
+        ) { onChange(l.copy(tapAction = it)) }
+    }
+}

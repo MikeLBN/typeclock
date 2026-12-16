@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Typeclock</string>
+    <string name="widget_clock_date">Clock + date</string>
+    <string name="widget_clock">Clock</string>
+    <string name="widget_date">Date</string>
+    <string name="widget_desc">A clock and date in any font, styled your way</string>
+</resources>
