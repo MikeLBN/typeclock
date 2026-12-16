@@ -48,4 +48,34 @@ class FormatsTest {
         assertEquals(WidgetStyle(), StyleJson.decode("{}"))
         assertNull(StyleJson.decode("not json"))
     }
+
+    @Test
+    fun stretchMatchesCss() {
+        val w = listOf(75f, 100f, 125f)
+        assertEquals(100f, Stretch.pick(w, 100f))
+        // At or below 100%, narrower faces win first, then wider.
+        assertEquals(75f, Stretch.pick(w, 95f))
+        assertEquals(75f, Stretch.pick(w, 50f))
+        assertEquals(100f, Stretch.pick(listOf(100f, 125f), 80f))
+        // Above 100%, wider faces win first, then narrower.
+        assertEquals(125f, Stretch.pick(w, 105f))
+        assertEquals(125f, Stretch.pick(w, 200f))
+        assertEquals(100f, Stretch.pick(listOf(75f, 100f), 150f))
+        assertNull(Stretch.pick(emptyList(), 100f))
+        assertEquals(50f, Stretch.percent(1))
+        assertEquals(87.5f, Stretch.percent(4))
+        assertEquals(100f, Stretch.percent(5))
+        assertEquals(200f, Stretch.percent(9))
+        assertEquals("condensed", Stretch.label(75f))
+    }
+
+    @Test
+    fun stretchSavesAndOldStylesLoad() {
+        val s = WidgetStyle(clock = DefaultClock.copy(stretch = 87.5f))
+        assertEquals(87.5f, StyleJson.decode(StyleJson.encode(s))!!.clock.stretch)
+        // Styles saved by 1.0.2 had a squash factor; it's ignored now.
+        val old = StyleJson.decode("""{"clock":{"scaleX":1.5,"size":40}}""")!!
+        assertEquals(40f, old.clock.size)
+        assertNull(old.clock.stretch)
+    }
 }

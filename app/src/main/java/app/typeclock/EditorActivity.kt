@@ -82,6 +82,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.ZonedDateTime
 import kotlin.concurrent.thread
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class EditorActivity : ComponentActivity() {
@@ -232,9 +233,9 @@ fun EditorScreen(id: Int, initial: WidgetStyle, onDone: () -> Unit) {
     }
 }
 
-fun ElementStyle.withFont(ref: String) = copy(font = ref, ttcIndex = 0, axes = emptyMap(), features = emptyMap())
+fun ElementStyle.withFont(ref: String) = copy(font = ref, ttcIndex = 0, axes = emptyMap(), features = emptyMap(), stretch = null)
 
-private val previewBackgrounds = listOf("Dark", "Light", "Colourful")
+private val previewBackgrounds = listOf("Dark", "Light", "Colorful")
 
 @Composable
 private fun PreviewArea(bmp: Bitmap?, size: Pair<Float, Float>, bg: Int, onBg: (Int) -> Unit) {
@@ -310,7 +311,7 @@ fun ElementEditor(
             modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None),
         )
-        Choice(null, listOf("" to "Phone", "en" to "English", "en-GB" to "English (UK)", "pl" to "Polski", "de" to "Deutsch"), s.locale) {
+        Choice(null, listOf("" to "Phone", "en" to "English", "pl" to "Polski", "de" to "Deutsch"), s.locale) {
             onChange(s.copy(locale = it))
         }
         Choice("Letter case", listOf(TextCase.AS_IS to "As is", TextCase.UPPER to "UPPER", TextCase.LOWER to "lower", TextCase.TITLE to "Title"), s.textCase) {
@@ -342,6 +343,7 @@ fun ElementEditor(
             ValueSlider("Weight", s.weight.toFloat(), 100f..900f, steps = 7, decimals = 0, default = 400f,
                 onChange = { onChange(s.copy(weight = it.roundToInt())) })
         }
+        StretchControls(s, info, fontsVersion, onChange)
         val hasItal = info?.axes?.any { it.tag == "ital" } == true
         SwitchRow("Italic", s.italic, if (hasItal) "Uses the font's italic axis" else "Uses the italic style if the font has one, otherwise leans the letters") {
             onChange(s.copy(italic = it))
@@ -350,7 +352,10 @@ fun ElementEditor(
     }
 
     Section("Variable axes") {
-        val axes = info?.axes.orEmpty().filter { it.tag != "wght" && it.tag != "ital" }
+        val axes = info?.axes.orEmpty().filter { it.tag != "wght" && it.tag != "ital" && it.tag != "wdth" }
+        if (info?.axes.orEmpty().any { it.tag == "wdth" }) {
+            Hint("Weight, Italic and Stretch in the Font section drive this font's wght, ital and wdth axes.")
+        }
         if (info?.axes.isNullOrEmpty()) {
             Hint("This font has no variable axes. Variable fonts (for example Roboto Flex, Recursive or Inter) get a slider for each axis here. You can still set an axis by its tag below.")
         }
@@ -371,7 +376,7 @@ fun ElementEditor(
                 TextButton(onClick = { onChange(s.copy(axes = s.axes - tag)) }) { Text("Remove") }
             }
         }
-        AddPair("wdth", "100", "Add") { tag, v -> onChange(s.copy(axes = s.axes + (tag to v))) }
+        AddPair("opsz", "36", "Add") { tag, v -> onChange(s.copy(axes = s.axes + (tag to v))) }
     }
 
     Section("OpenType features") {
@@ -417,8 +422,6 @@ fun ElementEditor(
             onChange = { onChange(s.copy(letterSpacing = it)) })
         ValueSlider("Line height (for formats with a new line)", s.lineHeight, 0.4f..2.5f, decimals = 2, unit = "×", default = 1f,
             onChange = { onChange(s.copy(lineHeight = it)) })
-        ValueSlider("Width (stretch)", s.scaleX, 0.3f..3f, decimals = 2, unit = "×", default = 1f,
-            onChange = { onChange(s.copy(scaleX = it)) })
         ValueSlider("Slant", s.slant, -1f..1f, decimals = 2, default = 0f,
             onChange = { onChange(s.copy(slant = it)) })
         SwitchRow("Trim to the letters", s.tightBounds, "Measures the drawn letters instead of the font's full line height, so gaps are exact") {
@@ -426,12 +429,12 @@ fun ElementEditor(
         }
     }
 
-    Section("Colour") {
+    Section("Color") {
         SwitchRow("Fill the letters", s.fillEnabled, "Off with an outline gives hollow letters") { onChange(s.copy(fillEnabled = it)) }
         Choice(null, listOf(FillMode.SOLID to "Solid", FillMode.GRADIENT to "Gradient"), s.fillMode) { onChange(s.copy(fillMode = it)) }
-        ColorRow(if (s.fillMode == FillMode.GRADIENT) "First colour" else "Colour", s.color) { onChange(s.copy(color = it)) }
+        ColorRow(if (s.fillMode == FillMode.GRADIENT) "First color" else "Color", s.color) { onChange(s.copy(color = it)) }
         if (s.fillMode == FillMode.GRADIENT) {
-            ColorRow("Second colour", s.color2) { onChange(s.copy(color2 = it)) }
+            ColorRow("Second color", s.color2) { onChange(s.copy(color2 = it)) }
             ValueSlider("Angle (0° left to right, 90° top to bottom)", s.gradientAngle, 0f..360f, decimals = 0, unit = "°", default = 90f,
                 onChange = { onChange(s.copy(gradientAngle = it)) })
         }
@@ -440,7 +443,7 @@ fun ElementEditor(
 
     Section("Outline") {
         ValueSlider("Width", s.strokeWidth, 0f..20f, decimals = 1, unit = " dp", default = 0f, onChange = { onChange(s.copy(strokeWidth = it)) })
-        ColorRow("Colour", s.strokeColor) { onChange(s.copy(strokeColor = it)) }
+        ColorRow("Color", s.strokeColor) { onChange(s.copy(strokeColor = it)) }
     }
 
     Section("Shadow and glow") {
@@ -448,11 +451,11 @@ fun ElementEditor(
         ValueSlider("Blur", s.shadowRadius, 0f..25f, decimals = 1, unit = " dp", default = 0f, onChange = { onChange(s.copy(shadowRadius = it)) })
         ValueSlider("Move right", s.shadowDx, -30f..30f, decimals = 1, unit = " dp", default = 0f, onChange = { onChange(s.copy(shadowDx = it)) })
         ValueSlider("Move down", s.shadowDy, -30f..30f, decimals = 1, unit = " dp", default = 0f, onChange = { onChange(s.copy(shadowDy = it)) })
-        ColorRow("Colour", s.shadowColor) { onChange(s.copy(shadowColor = it)) }
+        ColorRow("Color", s.shadowColor) { onChange(s.copy(shadowColor = it)) }
     }
 
     Section("Position") {
-        Choice("Line up", listOf(Align.START to "Left", Align.CENTER to "Centre", Align.END to "Right"), s.align) { onChange(s.copy(align = it)) }
+        Choice("Line up", listOf(Align.START to "Left", Align.CENTER to "Center", Align.END to "Right"), s.align) { onChange(s.copy(align = it)) }
         Hint("Lines up the lines of a multi-line format, and this ${what} against the other one when they're stacked.")
         ValueSlider("Nudge right", s.offsetX, -300f..300f, decimals = 0, unit = " dp", default = 0f, onChange = { onChange(s.copy(offsetX = it)) })
         ValueSlider("Nudge down", s.offsetY, -300f..300f, decimals = 0, unit = " dp", default = 0f, onChange = { onChange(s.copy(offsetY = it)) })
@@ -519,7 +522,7 @@ fun LayoutEditor(l: LayoutStyle, onChange: (LayoutStyle) -> Unit) {
         Choice("Side by side or on top: line up", listOf(Align.START to "Top", Align.CENTER to "Middle", Align.END to "Bottom"), l.crossAlign) {
             onChange(l.copy(crossAlign = it))
         }
-        Hint("When stacked, each one's own Line up setting (Clock and Date tabs, Position) decides left, centre or right.")
+        Hint("When stacked, each one's own Line up setting (Clock and Date tabs, Position) decides left, center or right.")
     }
     Section("Size and place in the widget", initiallyOpen = true) {
         Choice(null, listOf(ScaleMode.FIXED to "Keep my sizes", ScaleMode.SHRINK to "Shrink to fit", ScaleMode.FILL to "Fill the widget"), l.scaleMode) {
@@ -532,7 +535,7 @@ fun LayoutEditor(l: LayoutStyle, onChange: (LayoutStyle) -> Unit) {
                 ScaleMode.FILL -> "Everything grows or shrinks together to fill the widget; your sizes set the proportions."
             }
         )
-        Choice("Across", listOf(Align.START to "Left", Align.CENTER to "Centre", Align.END to "Right"), l.hAlign) { onChange(l.copy(hAlign = it)) }
+        Choice("Across", listOf(Align.START to "Left", Align.CENTER to "Center", Align.END to "Right"), l.hAlign) { onChange(l.copy(hAlign = it)) }
         Choice("Up and down", listOf(Align.START to "Top", Align.CENTER to "Middle", Align.END to "Bottom"), l.vAlign) { onChange(l.copy(vAlign = it)) }
         ValueSlider("Padding", l.padding, 0f..60f, decimals = 0, unit = " dp", default = 8f, onChange = { onChange(l.copy(padding = it)) })
     }
@@ -540,7 +543,7 @@ fun LayoutEditor(l: LayoutStyle, onChange: (LayoutStyle) -> Unit) {
         val on = android.graphics.Color.alpha(l.bgColor) > 0
         SwitchRow("Background", on) { onChange(l.copy(bgColor = if (it) 0x88000000.toInt() else 0)) }
         if (on) {
-            ColorRow("Colour", l.bgColor) { onChange(l.copy(bgColor = it)) }
+            ColorRow("Color", l.bgColor) { onChange(l.copy(bgColor = it)) }
             ValueSlider("Corner radius", l.bgRadius, 0f..80f, decimals = 0, unit = " dp", default = 24f, onChange = { onChange(l.copy(bgRadius = it)) })
         }
     }
@@ -551,4 +554,41 @@ fun LayoutEditor(l: LayoutStyle, onChange: (LayoutStyle) -> Unit) {
             l.tapAction,
         ) { onChange(l.copy(tapAction = it)) }
     }
+}
+
+private fun pct(x: Float): String = (if (x % 1f == 0f) x.roundToInt().toString() else fmtNum(x, 1)) + "%"
+
+/** CSS font-stretch: a width axis if the font has one, else the closest-width face of its family. */
+@Composable
+private fun StretchControls(s: ElementStyle, info: FontInfo?, fontsVersion: Int, onChange: (ElementStyle) -> Unit) {
+    val ctx = LocalContext.current
+    val wdAxis = info?.axes?.firstOrNull { it.tag == "wdth" && it.max > it.min }
+    val faces = remember(s.font, s.ttcIndex, fontsVersion) { Fonts.widthFaces(ctx, s.font, s.ttcIndex) }
+    val own = remember(s.font, s.ttcIndex, fontsVersion) { Fonts.ownWidth(ctx, s.font, s.ttcIndex) }
+    val widths = faces.map { it.width }.distinct().sorted()
+    val range = if (wdAxis != null) minOf(wdAxis.min, wdAxis.max)..maxOf(wdAxis.min, wdAxis.max) else 50f..200f
+    val value = s.stretch ?: own
+    ValueSlider("Stretch (font-stretch)", value, range, decimals = 1, unit = "%", default = own,
+        onChange = { onChange(s.copy(stretch = if (abs(it - own) < 0.05f) null else it)) })
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Stretch.keywords.filter { it.first in range }.forEach { (p, name) ->
+            FilterChip(
+                selected = abs(value - p) < 0.05f,
+                onClick = { onChange(s.copy(stretch = if (abs(p - own) < 0.05f) null else p)) },
+                label = { Text(name) },
+            )
+        }
+    }
+    Hint(
+        when {
+            wdAxis != null ->
+                "Uses this font's width axis, ${pct(range.start)} to ${pct(range.endInclusive)}. The font draws the narrower or wider letters itself."
+            widths.size > 1 -> {
+                val used = Stretch.pick(widths, value) ?: own
+                "This family has faces at ${widths.joinToString(", ") { pct(it) }}. Like CSS, Stretch picks the closest face (now ${pct(used)}) and never squashes the letters."
+            }
+            else ->
+                "This font has one width only, so Stretch changes nothing, the same as in CSS. For other widths, use a variable font with a width axis, or import the family's condensed or expanded files too."
+        },
+    )
 }

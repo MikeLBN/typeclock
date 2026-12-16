@@ -13,6 +13,10 @@ data class FontInfo(
     val faceCount: Int,
     val axes: List<FontAxis>,
     val features: List<String>,
+    val family: String? = null,
+    val widthClass: Int = 5,
+    val weightClass: Int = 400,
+    val italic: Boolean = false,
 )
 
 /**
@@ -62,7 +66,19 @@ object FontInspector {
         val feats = sortedSetOf<String>()
         tables["GSUB"]?.let { runCatching { feats += features(b, it) } }
         tables["GPOS"]?.let { runCatching { feats += features(b, it) } }
-        return FontInfo(names[4] ?: names[1], faces, axes, feats.toList())
+        var width = 5
+        var weight = 400
+        var italic = false
+        tables["OS/2"]?.let { o ->
+            runCatching {
+                weight = u16(b, o + 4)
+                width = u16(b, o + 6)
+                italic = (u16(b, o + 62) and 0x201) != 0   // italic or oblique bit
+            }
+        }
+        if (width !in 1..9) width = 5
+        if (weight !in 1..1000) weight = 400
+        return FontInfo(names[4] ?: names[1], faces, axes, feats.toList(), names[16] ?: names[1], width, weight, italic)
     }
 
     private fun u16(b: ByteBuffer, at: Int) = b.getShort(at).toInt() and 0xFFFF

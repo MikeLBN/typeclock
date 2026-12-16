@@ -21,20 +21,24 @@ For the clock and the date separately:
 
 - **Text**: format pattern (Java date/time codes, new lines allowed, e.g. `HH\nmm` for stacked
   hours), language for day and month names, letter case
-- **Font**: Android's built-in families or your own .ttf / .otf / .ttc files, size, weight,
-  italic, fake bold, face inside a collection
+- **Font**: the fonts already on the phone or your own .ttf / .otf / .ttc files (the app ships
+  no fonts of its own), size, weight, italic, fake bold, face inside a collection
+- **Stretch**: works like CSS `font-stretch`. It uses the font's `wdth` axis, or picks the
+  closest-width face of the same family from your imported files (read from each file's OS/2
+  width class). Letters are never squashed; a font with one width stays as it is
 - **Variable axes**: a slider for every axis the font has (read from its `fvar` table), plus any
   axis by tag
 - **OpenType features**: every feature in the font's GSUB/GPOS tables as an on/off chip
   (tabular figures, slashed zero, stylistic sets, character variants…), plus free text for
   values like `'cv05' 2`
-- **Spacing and shape**: letter spacing, line height, width stretch, slant, trim to the letters
-- **Colour**: solid or two-colour gradient at any angle, opacity, hollow letters
+- **Spacing and shape**: letter spacing, line height, slant, trim to the letters
+- **Color**: solid or two-color gradient at any angle, opacity, hollow letters
 - **Outline**, **shadow / glow**, **alignment** and **nudging** in dp
 
 For the whole widget: clock above, below, beside or on top of the date, gap, keep sizes /
-shrink to fit / fill, placement, padding, background colour and corners, and what a tap opens.
-Styles can be copied and pasted between widgets.
+shrink to fit / fill, placement, padding, background color and corners, and what a tap opens.
+Styles can be copied and pasted between widgets. Every number has − and + buttons
+(hold to repeat), and tapping the number lets you type an exact value.
 
 ## How it works
 
@@ -45,5 +49,5 @@ nothing runs while the screen is off; the minute catches up the moment the scree
 ## Build
 
 GitHub Actions runs the unit tests and builds a signed APK on every push to `main`, then
-publishes it as release `v1.0.<run>`. The signing key is in the repo so every build updates
+publishes it as release `v1.0.<run>`. Release builds are shrunk with R8. The signing key is in the repo so every build updates
 the installed app.

@@ -5,6 +5,7 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.provider.OpenableColumns
 import java.io.File
+import kotlin.math.abs
 
 /** Built-in Android families plus font files the user imported into the app. */
 object Fonts {
@@ -65,11 +66,74 @@ object Fonts {
         infoCache.clear()
     }
 
-    private fun hasAxis(info: FontInfo?, tag: String) = info?.axes?.any { it.tag == tag } == true
+    private fun hasAxis(info: FontInfo?, tag: String) = info?.axes?.any { it.tag == tag && it.max > it.min } == true
+
+    /** One face of a family at a given width, for CSS-style font-stretch matching. */
+    data class Face(val ref: String, val ttc: Int, val width: Float, val weight: Int)
+
+    /** The face to draw with once font-stretch has picked a width. */
+    data class Resolved(val ref: String, val ttc: Int, val info: FontInfo?)
+
+    private val sysGroups = listOf(
+        listOf("sans-serif" to 100f, "sans-serif-condensed" to 75f),
+        listOf("sans-serif-light" to 100f, "sans-serif-condensed-light" to 75f),
+        listOf("sans-serif-medium" to 100f, "sans-serif-condensed-medium" to 75f),
+    )
+
+    /** Every face of this font's family that differs only in width (same italic), this one included. */
+    fun widthFaces(c: Context, ref: String, ttc: Int): List<Face> {
+        if (ref.startsWith("sys:")) {
+            val fam = ref.removePrefix("sys:")
+            val group = sysGroups.firstOrNull { g -> g.any { it.first == fam } } ?: return listOf(Face(ref, 0, 100f, 400))
+            return group.map { Face("sys:" + it.first, 0, it.second, 400) }
+        }
+        val own = info(c, ref, ttc) ?: return listOf(Face(ref, ttc, 100f, 400))
+        val fam = own.family?.takeIf { it.isNotBlank() } ?: return listOf(Face(ref, ttc, Stretch.percent(own.widthClass), own.weightClass))
+        val out = ArrayList<Face>()
+        for (r in imported(c)) {
+            val first = info(c, r, 0) ?: continue
+            for (i in 0 until first.faceCount.coerceAtMost(64)) {
+                val fi = if (i == 0) first else info(c, r, i) ?: continue
+                if (fi.family.equals(fam, ignoreCase = true) && fi.italic == own.italic) {
+                    out += Face(r, i, Stretch.percent(fi.widthClass), fi.weightClass)
+                }
+            }
+        }
+        if (out.none { it.ref == ref && it.ttc == ttc }) out += Face(ref, ttc, Stretch.percent(own.widthClass), own.weightClass)
+        return out
+    }
+
+    /** The picked face's own width in %, or its width axis default. */
+    fun ownWidth(c: Context, ref: String, ttc: Int): Float {
+        val info = info(c, ref, ttc)
+        info?.axes?.firstOrNull { it.tag == "wdth" && it.max > it.min }?.let { return it.default }
+        return widthFaces(c, ref, ttc).firstOrNull { it.ref == ref && it.ttc == ttc }?.width ?: 100f
+    }
+
+    /**
+     * Applies font-stretch like CSS: a width axis if the font has one, otherwise the closest-width
+     * face of the same family. Letters are never squashed; with one width only, nothing changes.
+     */
+    fun resolve(c: Context, s: ElementStyle): Resolved {
+        val info = info(c, s.font, s.ttcIndex)
+        val here = Resolved(s.font, s.ttcIndex, info)
+        val want = s.stretch ?: return here
+        if (hasAxis(info, "wdth")) return here
+        val faces = widthFaces(c, s.font, s.ttcIndex)
+        if (faces.size < 2) return here
+        val w = Stretch.pick(faces.map { it.width }.distinct(), want) ?: return here
+        val ownWeight = info?.weightClass ?: 400
+        val f = faces.filter { it.width == w }
+            .minWithOrNull(compareBy<Face>({ abs(it.weight - ownWeight) }, { if (it.ref == s.font && it.ttc == s.ttcIndex) 0 else 1 }))
+            ?: return here
+        if (f.ref == s.font && f.ttc == s.ttcIndex) return here
+        return Resolved(f.ref, f.ttc, info(c, f.ref, f.ttc))
+    }
 
     /** Weight and italic come from the typeface unless the font has wght / ital axes. */
-    fun typeface(c: Context, s: ElementStyle, info: FontInfo?): Typeface {
-        val base = base(c, s.font, s.ttcIndex)
+    fun typeface(c: Context, s: ElementStyle, r: Resolved): Typeface {
+        val info = r.info
+        val base = base(c, r.ref, r.ttc)
         val weight = if (hasAxis(info, "wght")) 400 else s.weight.coerceIn(1, 1000)
         val italic = s.italic && !hasAxis(info, "ital")
         if (weight == 400 && !italic) return base
@@ -83,6 +147,10 @@ object Fonts {
             m["wght"] = s.weight.toFloat().coerceIn(minOf(a.min, a.max), maxOf(a.min, a.max))
         }
         if (hasAxis(info, "ital")) m["ital"] = if (s.italic) 1f else 0f
+        val want = s.stretch
+        info?.axes?.firstOrNull { it.tag == "wdth" && it.max > it.min }?.let { a ->
+            if (want != null) m["wdth"] = want.coerceIn(a.min, a.max)
+        }
         return m
     }
 

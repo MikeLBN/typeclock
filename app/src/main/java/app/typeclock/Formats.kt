@@ -52,3 +52,28 @@ object Formats {
         return parts.joinToString(", ")
     }
 }
+
+/** CSS font-stretch: keywords, OS/2 width classes, and the CSS face-matching rule for width. */
+object Stretch {
+    val keywords = listOf(
+        50f to "ultra-condensed", 62.5f to "extra-condensed", 75f to "condensed", 87.5f to "semi-condensed",
+        100f to "normal", 112.5f to "semi-expanded", 125f to "expanded", 150f to "extra-expanded", 200f to "ultra-expanded",
+    )
+
+    /** OS/2 usWidthClass 1..9 to a CSS percentage. */
+    fun percent(widthClass: Int): Float = keywords[(widthClass.coerceIn(1, 9)) - 1].first
+
+    /**
+     * Picks a width the way CSS does: an exact match, else for 100% or less the closest narrower
+     * width first and then the closest wider one; above 100% the other way round.
+     */
+    fun pick(widths: Collection<Float>, want: Float): Float? {
+        if (widths.isEmpty()) return null
+        widths.firstOrNull { it == want }?.let { return it }
+        val below = widths.filter { it < want }.maxOrNull()
+        val above = widths.filter { it > want }.minOrNull()
+        return if (want <= 100f) below ?: above else above ?: below
+    }
+
+    fun label(p: Float): String = keywords.firstOrNull { it.first == p }?.second ?: ""
+}

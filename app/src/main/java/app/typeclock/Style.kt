@@ -27,7 +27,7 @@ data class ElementStyle(
     val extraFeatures: String = "",
     val letterSpacing: Float = 0f,        // em
     val lineHeight: Float = 1f,           // multiple of the font's line spacing
-    val scaleX: Float = 1f,
+    val stretch: Float? = null,           // CSS font-stretch in %; null = the picked face's own width
     val slant: Float = 0f,                // positive leans right
     val fakeBold: Boolean = false,
     val tightBounds: Boolean = true,

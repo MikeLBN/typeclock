@@ -40,12 +40,12 @@ object Renderer {
     )
 
     fun paintFor(c: Context, s: ElementStyle, density: Float): Paint {
-        val info = Fonts.info(c, s.font, s.ttcIndex)
+        val r = Fonts.resolve(c, s)
+        val info = r.info
         val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG)
-        p.typeface = Fonts.typeface(c, s, info)
+        p.typeface = Fonts.typeface(c, s, r)
         p.textSize = (s.size * density).coerceIn(1f, 5000f)
         p.letterSpacing = s.letterSpacing
-        p.textScaleX = s.scaleX.coerceIn(0.05f, 10f)
         p.textSkewX = -s.slant
         p.isFakeBoldText = s.fakeBold
         val vs = Formats.variations(Fonts.axisValues(s, info))

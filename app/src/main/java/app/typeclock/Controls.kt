@@ -49,6 +49,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.pow
@@ -111,11 +119,13 @@ fun ValueSlider(
             }
             TextButton(onClick = { typing = true }) { Text(fmtNum(value, decimals) + unit) }
         }
-        Slider(
-            value = value.coerceIn(range.start, range.endInclusive),
-            onValueChange = { onChange(roundTo(it, decimals)) },
-            valueRange = range,
+        StepSlider(
+            value = value,
+            range = range,
+            step = if (steps > 0) (range.endInclusive - range.start) / (steps + 1) else 10f.pow(-decimals),
+            onChange = onChange,
             steps = steps,
+            decimals = decimals,
         )
     }
     if (typing) {
@@ -237,7 +247,7 @@ fun ColorPickerDialog(initial: Int, onDismiss: () -> Unit, onPick: (Int) -> Unit
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Colour") },
+        title = { Text("Color") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Box(
@@ -250,14 +260,14 @@ fun ColorPickerDialog(initial: Int, onDismiss: () -> Unit, onPick: (Int) -> Unit
                         Swatch(p, 30, Modifier.clickable { set(p); hex = toHex(p) })
                     }
                 }
-                Text("Hue", style = MaterialTheme.typography.bodySmall)
-                Slider(h, { h = it; hex = toHex(current()) }, valueRange = 0f..360f)
-                Text("Saturation", style = MaterialTheme.typography.bodySmall)
-                Slider(s, { s = it; hex = toHex(current()) }, valueRange = 0f..1f)
-                Text("Brightness", style = MaterialTheme.typography.bodySmall)
-                Slider(v, { v = it; hex = toHex(current()) }, valueRange = 0f..1f)
-                Text("Opacity", style = MaterialTheme.typography.bodySmall)
-                Slider(a, { a = it; hex = toHex(current()) }, valueRange = 0f..1f)
+                Text("Hue ${h.roundToInt()}°", style = MaterialTheme.typography.bodySmall)
+                StepSlider(h, 0f..360f, 1f, { h = it; hex = toHex(current()) }, decimals = 0)
+                Text("Saturation ${(s * 100).roundToInt()}%", style = MaterialTheme.typography.bodySmall)
+                StepSlider(s, 0f..1f, 0.01f, { s = it; hex = toHex(current()) })
+                Text("Brightness ${(v * 100).roundToInt()}%", style = MaterialTheme.typography.bodySmall)
+                StepSlider(v, 0f..1f, 0.01f, { v = it; hex = toHex(current()) })
+                Text("Opacity ${(a * 100).roundToInt()}%", style = MaterialTheme.typography.bodySmall)
+                StepSlider(a, 0f..1f, 0.01f, { a = it; hex = toHex(current()) })
                 OutlinedTextField(
                     value = hex,
                     onValueChange = { t -> hex = t; parseHex(t)?.let { set(it) } },
@@ -270,6 +280,68 @@ fun ColorPickerDialog(initial: Int, onDismiss: () -> Unit, onPick: (Int) -> Unit
         confirmButton = { TextButton(onClick = { onPick(current()) }) { Text("OK") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+/**
+ * A slider with − and + buttons either side. A tap moves one step (the smallest shown unit);
+ * holding a button keeps stepping, faster the longer it's held.
+ */
+@Composable
+fun StepSlider(
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    step: Float,
+    onChange: (Float) -> Unit,
+    steps: Int = 0,
+    decimals: Int = 2,
+) {
+    val latest by rememberUpdatedState(value)
+    val change by rememberUpdatedState(onChange)
+    fun nudge(dir: Int) {
+        val raw = latest + dir * step
+        val snapped = ((raw - range.start) / step).roundToInt() * step + range.start
+        change(roundTo(snapped.coerceIn(range.start, range.endInclusive), decimals))
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        RepeatButton("−", "Decrease", value > range.start + step / 1000f) { nudge(-1) }
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = { change(roundTo(it, decimals)) },
+            valueRange = range,
+            steps = steps,
+            modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+        )
+        RepeatButton("+", "Increase", value < range.endInclusive - step / 1000f) { nudge(1) }
+    }
+}
+
+@Composable
+private fun RepeatButton(text: String, description: String, enabled: Boolean, onStep: () -> Unit) {
+    val step by rememberUpdatedState(onStep)
+    val canStep by rememberUpdatedState(enabled)
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    var repeated by remember { mutableStateOf(false) }
+    LaunchedEffect(pressed) {
+        if (!pressed) return@LaunchedEffect
+        repeated = false
+        delay(450)
+        var wait = 90L
+        var n = 0
+        while (canStep) {
+            repeated = true
+            step()
+            delay(wait)
+            n++
+            if (n % 8 == 0) wait = (wait * 2 / 3).coerceAtLeast(25L)
+        }
+    }
+    FilledTonalIconButton(
+        onClick = { if (!repeated) step(); repeated = false },
+        enabled = enabled,
+        interactionSource = interaction,
+        modifier = Modifier.size(36.dp).semantics { contentDescription = description },
+    ) { Text(text, style = MaterialTheme.typography.titleMedium) }
 }
 
 /** Two short fields and an Add button, for things like a custom axis or feature. */
