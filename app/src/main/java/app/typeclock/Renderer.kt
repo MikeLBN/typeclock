@@ -26,6 +26,8 @@ import kotlin.math.sqrt
  * so the clock and date are drawn here with full Paint control and shown as an image.
  */
 object Renderer {
+    private const val SAFE = 2f
+
     /** One measured element. Coordinates are relative to the top-left of its ink box. */
     class Block(
         val s: ElementStyle,
@@ -49,6 +51,8 @@ object Renderer {
         p.typeface = Fonts.typeface(c, s, r)
         p.textSize = (s.size * density).coerceIn(1f, 5000f)
         p.letterSpacing = s.letterSpacing
+        // Unhinted outlines scale exactly, so text shrunk to fit lands where it was measured.
+        p.hinting = Paint.HINTING_OFF
         p.textSkewX = -s.slant
         p.isFakeBoldText = s.fakeBold
         val vs = Formats.variations(Fonts.axisValues(s, info))
@@ -244,7 +248,7 @@ object Renderer {
     fun fits(c: Context, style: WidgetStyle, now: ZonedDateTime, w: Int, h: Int, density: Float): Boolean {
         if (style.layout.scaleMode != ScaleMode.FIXED) return true
         val a = arrange(c, style, now, density) ?: return true
-        val pad = style.layout.padding * density
+        val pad = style.layout.padding * density + SAFE
         return a.u.width() <= max(1f, w - 2 * pad) + 0.5f && a.u.height() <= max(1f, h - 2 * pad) + 0.5f
     }
 
@@ -264,7 +268,8 @@ object Renderer {
         val order = a.order
         val pos = a.pos
         val u = a.u
-        val pad = l.padding * density
+        // two spare pixels on every side, so antialiasing at the outermost letter is never cut
+        val pad = l.padding * density + SAFE
         val aw = max(1f, bw - 2 * pad)
         val ah = max(1f, bh - 2 * pad)
         val fit = min(aw / max(1f, u.width()), ah / max(1f, u.height()))
