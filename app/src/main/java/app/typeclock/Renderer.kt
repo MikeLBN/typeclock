@@ -10,13 +10,16 @@ import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.RectF
 import android.graphics.Shader
+import java.nio.ByteBuffer
 import java.time.ZonedDateTime
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * Draws a widget into a bitmap. Home screen widgets can't use custom font files in text,
@@ -55,6 +58,79 @@ object Renderer {
         return p
     }
 
+    /**
+     * The exact box the line's letters cover when drawn with drawText at (0, y). It draws the line
+     * into a scratch mask and looks at the pixels, so letter spacing, synthetic bold or italic,
+     * slant, fallback fonts and overhanging glyphs are all counted exactly as they're drawn.
+     */
+    fun inkOf(p: Paint, line: String, y: Float): RectF {
+        val q = Paint(p)
+        q.style = Paint.Style.FILL
+        q.shader = null
+        q.clearShadowLayer()
+        q.color = Color.BLACK
+        val ts = max(1f, q.textSize)
+        val adv = max(0f, q.measureText(line))
+        val fm = q.fontMetrics
+        var spare = ts * (1.5f + abs(q.textSkewX) * 2f + abs(q.letterSpacing) * 2f)
+        repeat(3) {
+            val left = -spare
+            val top = min(fm.top, fm.ascent) - spare
+            val wF = adv + 2 * spare
+            val hF = max(fm.bottom, fm.descent) + spare - top
+            val k = min(1f, sqrt(1_500_000f / max(1f, wF * hF)))
+            val bw = ceil(wF * k).toInt().coerceIn(1, 8192)
+            val bh = ceil(hF * k).toInt().coerceIn(1, 8192)
+            val bmp = try {
+                Bitmap.createBitmap(bw, bh, Bitmap.Config.ALPHA_8)
+            } catch (e: Throwable) {
+                return pathInk(p, line, y)
+            }
+            val cv = Canvas(bmp)
+            cv.scale(k, k)
+            cv.translate(-left, -top)
+            cv.drawText(line, 0f, 0f, q)
+            val stride = bmp.rowBytes
+            val buf = ByteBuffer.allocate(stride * bh)
+            bmp.copyPixelsToBuffer(buf)
+            bmp.recycle()
+            val a = buf.array()
+            var minX = Int.MAX_VALUE; var maxX = -1; var minY = Int.MAX_VALUE; var maxY = -1
+            for (row in 0 until bh) {
+                val o = row * stride
+                var first = -1
+                for (col in 0 until bw) if (a[o + col].toInt() != 0) { first = col; break }
+                if (first < 0) continue
+                var last = first
+                for (col in bw - 1 downTo first) if (a[o + col].toInt() != 0) { last = col; break }
+                if (row < minY) minY = row
+                maxY = row
+                if (first < minX) minX = first
+                if (last > maxX) maxX = last
+            }
+            if (maxX < 0) return RectF(0f, y, 0f, y)
+            val touches = minX == 0 || minY == 0 || maxX == bw - 1 || maxY == bh - 1
+            if (!touches || it == 2) {
+                // one scratch pixel of slack on every side, in drawing units
+                val px = 1f / k
+                return RectF(
+                    minX / k + left - px, minY / k + top - px + y,
+                    (maxX + 1) / k + left + px, (maxY + 1) / k + top + px + y,
+                )
+            }
+            spare *= 3f
+        }
+        return pathInk(p, line, y)
+    }
+
+    private fun pathInk(p: Paint, line: String, y: Float): RectF {
+        val path = Path()
+        p.getTextPath(line, 0, line.length, 0f, y, path)
+        val ink = RectF()
+        path.computeBounds(ink, true)
+        return ink
+    }
+
     fun hasShadow(s: ElementStyle) =
         Color.alpha(s.shadowColor) > 0 && (s.shadowRadius > 0f || s.shadowDx != 0f || s.shadowDy != 0f)
 
@@ -66,15 +142,9 @@ object Renderer {
         val lines = text.split('\n')
         val fm = p.fontMetrics
         val adv = p.fontSpacing * s.lineHeight
-        val path = Path()
         val rects = lines.mapIndexed { i, line ->
             val y = i * adv
-            val ink = RectF()
-            if (line.isNotBlank()) {
-                path.reset()
-                p.getTextPath(line, 0, line.length, 0f, y, path)
-                path.computeBounds(ink, true)
-            }
+            val ink = if (line.isNotBlank()) inkOf(p, line, y) else RectF()
             val hasInk = ink.width() > 0f || ink.height() > 0f
             if (s.tightBounds) {
                 if (hasInk) ink else RectF(0f, y, 0f, y)
@@ -122,25 +192,18 @@ object Renderer {
         Align.END -> outer - inner
     }
 
-    fun render(c: Context, style: WidgetStyle, now: ZonedDateTime, w: Int, h: Int, density: Float): Bitmap {
-        val bw = max(1, w)
-        val bh = max(1, h)
-        val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
-        val cv = Canvas(bmp)
+    /** Where each block goes, before scaling. u is the box that everything, padding included, covers. */
+    class Arranged(val order: List<Block>, val pos: List<PointF>, val u: RectF)
+
+    fun arrange(c: Context, style: WidgetStyle, now: ZonedDateTime, density: Float): Arranged? {
         val l = style.layout
-        if (Color.alpha(l.bgColor) > 0) {
-            val bp = Paint(Paint.ANTI_ALIAS_FLAG)
-            bp.color = l.bgColor
-            val rr = l.bgRadius * density
-            cv.drawRoundRect(0f, 0f, bw.toFloat(), bh.toFloat(), rr, rr, bp)
-        }
         val clock = measure(c, style.clock, now, density)
         val date = measure(c, style.date, now, density)
         val order = when (l.stack) {
             Stack.DATE_ABOVE, Stack.DATE_LEFT -> listOfNotNull(date, clock)
             else -> listOfNotNull(clock, date)
         }
-        if (order.isEmpty()) return bmp
+        if (order.isEmpty()) return null
 
         val gap = l.gap * density
         val pos = ArrayList<PointF>()
@@ -174,6 +237,33 @@ object Renderer {
             val r = RectF(p.x - b.padL, p.y - b.padT, p.x + b.inkW + b.padR, p.y + b.inkH + b.padB)
             if (i == 0) u.set(r) else u.union(r)
         }
+        return Arranged(order, pos, u)
+    }
+
+    /** False when "Keep my sizes" is on and the text is bigger than the widget, so it gets cut off. */
+    fun fits(c: Context, style: WidgetStyle, now: ZonedDateTime, w: Int, h: Int, density: Float): Boolean {
+        if (style.layout.scaleMode != ScaleMode.FIXED) return true
+        val a = arrange(c, style, now, density) ?: return true
+        val pad = style.layout.padding * density
+        return a.u.width() <= max(1f, w - 2 * pad) + 0.5f && a.u.height() <= max(1f, h - 2 * pad) + 0.5f
+    }
+
+    fun render(c: Context, style: WidgetStyle, now: ZonedDateTime, w: Int, h: Int, density: Float): Bitmap {
+        val bw = max(1, w)
+        val bh = max(1, h)
+        val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(bmp)
+        val l = style.layout
+        if (Color.alpha(l.bgColor) > 0) {
+            val bp = Paint(Paint.ANTI_ALIAS_FLAG)
+            bp.color = l.bgColor
+            val rr = l.bgRadius * density
+            cv.drawRoundRect(0f, 0f, bw.toFloat(), bh.toFloat(), rr, rr, bp)
+        }
+        val a = arrange(c, style, now, density) ?: return bmp
+        val order = a.order
+        val pos = a.pos
+        val u = a.u
         val pad = l.padding * density
         val aw = max(1f, bw - 2 * pad)
         val ah = max(1f, bh - 2 * pad)

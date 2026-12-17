@@ -157,10 +157,14 @@ fun EditorScreen(id: Int, initial: WidgetStyle, onDone: () -> Unit) {
             value = ZonedDateTime.now()
         }
     }
+    var fits by remember { mutableStateOf(true) }
     val preview by produceState<Bitmap?>(null, style, now, fontsVersion) {
+        val w = (size.first * density).roundToInt()
+        val h = (size.second * density).roundToInt()
         value = withContext(Dispatchers.Default) {
             runCatching {
-                Renderer.render(app, style, now, (size.first * density).roundToInt(), (size.second * density).roundToInt(), density)
+                fits = Renderer.fits(app, style, now, w, h, density)
+                Renderer.render(app, style, now, w, h, density)
             }.getOrNull()
         }
     }
@@ -211,6 +215,17 @@ fun EditorScreen(id: Int, initial: WidgetStyle, onDone: () -> Unit) {
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().imePadding()) {
             PreviewArea(preview, size, previewBg) { previewBg = it }
+            if (!fits) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Too big for the widget, so the edges are cut off.",
+                        Modifier.weight(1f),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    TextButton(onClick = { style = style.copy(layout = style.layout.copy(scaleMode = ScaleMode.SHRINK)) }) { Text("Shrink to fit") }
+                }
+            }
             TabRow(selectedTabIndex = tab) {
                 listOf("Clock", "Date", "Layout").forEachIndexed { i, t ->
                     Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) })
