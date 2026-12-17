@@ -48,13 +48,32 @@ class RendererTest {
         return false
     }
 
+    private val problems = ArrayList<String>()
+
     private fun check(name: String, style: WidgetStyle, w: Int = 600, h: Int = 260) {
         for (t in times) {
             val b = Renderer.render(c, style, t, w, h, 2f)
-            assertTrue("$name at $t drew nothing", anyInk(b))
-            val edge = inkOnEdge(b)
-            assertTrue("$name at $t was cut off: ink on the $edge", edge == null)
+            if (!anyInk(b)) { problems += "$name at ${t.toLocalTime()} drew nothing"; continue }
+            val edge = inkOnEdge(b) ?: continue
+            val el = if (style.clock.visible) style.clock else style.date
+            val blk = Renderer.measure(c, el, t, 2f)
+            val detail = blk?.let { bl ->
+                val line = bl.lines[0]
+                val ink = Renderer.inkOf(bl.paint, line, 0f)
+                val path = android.graphics.Path()
+                bl.paint.getTextPath(line, 0, line.length, 0f, 0f, path)
+                val pb = android.graphics.RectF()
+                path.computeBounds(pb, true)
+                val tb = android.graphics.Rect()
+                bl.paint.getTextBounds(line, 0, line.length, tb)
+                "'$line' raster=$ink path=$pb textBounds=$tb advance=${bl.paint.measureText(line)} inkW=${bl.inkW}"
+            }
+            problems += "$name at ${t.toLocalTime()}: ink on the $edge; $detail"
         }
+    }
+
+    private fun report() {
+        assertTrue("${problems.size} problems:\n" + problems.joinToString("\n"), problems.isEmpty())
     }
 
     private val layout = LayoutStyle(padding = 0f, bgColor = 0, scaleMode = ScaleMode.SHRINK)
@@ -73,6 +92,7 @@ class RendererTest {
                 )
             }
         }
+        report()
     }
 
     @Test
@@ -88,6 +108,7 @@ class RendererTest {
             w = 900, h = 200,
         )
         check("two lines", WidgetStyle(clock = clock.copy(format = "HH\\nmm", align = Align.END), date = DefaultDate.copy(visible = false), layout = layout))
+        report()
     }
 
     @Test
