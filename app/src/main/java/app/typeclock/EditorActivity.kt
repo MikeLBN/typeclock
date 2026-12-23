@@ -96,6 +96,12 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import java.util.Locale
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlin.math.max
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -341,26 +347,68 @@ private fun PreviewArea(bmp: Bitmap?, size: Pair<Float, Float>, bg: Int, onZoom:
         2 -> Brush.linearGradient(listOf(Color(0xFF3A1C71), Color(0xFFD76D77), Color(0xFFFFAF7B)))
         else -> Brush.linearGradient(listOf(Color(0xFF1B2430), Color(0xFF0E1116)))
     }
-    // As large as fits: the full width, and up to 45% of the screen's height.
-    val maxH = (LocalConfiguration.current.screenHeightDp * 0.45f).dp
+    val ctx = LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences("editor", android.content.Context.MODE_PRIVATE) }
+    // 1 = fit the screen's width (and 45% of its height); dragging the handle or pinching changes it
+    var scale by remember { mutableFloatStateOf(prefs.getFloat("previewScale", 1f)) }
+    fun save() = prefs.edit().putFloat("previewScale", scale).apply()
+    val screenH = LocalConfiguration.current.screenHeightDp.toFloat()
+    val fitMaxH = (screenH * 0.45f).dp
     val ratio = (size.first / size.second).coerceIn(0.1f, 20f)
-    Column(Modifier.fillMaxWidth().background(brush).padding(horizontal = 8.dp, vertical = 8.dp)) {
-        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            var w = maxWidth
-            var h = w / ratio
-            if (h > maxH) { h = maxH; w = h * ratio }
+    val pxPerDp = LocalDensity.current.density
+    Column(Modifier.fillMaxWidth().background(brush).padding(start = 8.dp, end = 8.dp, top = 8.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            var fw = maxWidth
+            var fh = fw / ratio
+            if (fh > fitMaxH) { fh = fitMaxH; fw = fh * ratio }
+            // the preview can grow until it's 85% of the screen's height, or shrink to a third
+            val maxScale = max(1f, screenH * 0.85f / fh.value)
+            val sc = scale.coerceIn(0.3f, maxScale)
+            val w = fw * sc
+            val h = fh * sc
             val z = w.value / size.first
             LaunchedEffect(z) { onZoom(z) }
-            Box(Modifier.size(w, h).border(1.dp, Color(0x55FFFFFF))) {
-                if (bmp != null) {
-                    Image(bmp.asImageBitmap(), "Widget preview", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            val fitH by rememberUpdatedState(fh.value)
+            val top by rememberUpdatedState(maxScale)
+            Box(
+                Modifier.fillMaxWidth().then(if (w > maxWidth) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier.size(w, h).border(1.dp, Color(0x55FFFFFF))
+                        .pointerInput(Unit) { detectTapGestures(onDoubleTap = { scale = 1f; save() }) }
+                        .pointerInput(Unit) {
+                            detectTransformGestures { _, _, zoom, _ ->
+                                if (zoom != 1f) { scale = (scale * zoom).coerceIn(0.3f, top); save() }
+                            }
+                        },
+                ) {
+                    if (bmp != null) {
+                        Image(bmp.asImageBitmap(), "Widget preview", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                    }
                 }
             }
+            Spacer(Modifier.height(h))
+            // drag handle under the preview
+            Box(
+                Modifier.fillMaxWidth().padding(top = h).height(26.dp)
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures(onDragEnd = { save() }) { change, dy ->
+                            change.consume()
+                            val cur = scale.coerceIn(0.3f, top) * fitH
+                            scale = ((cur + dy / pxPerDp) / fitH).coerceIn(0.3f, top)
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(Modifier.size(width = 44.dp, height = 5.dp).background(Color(0x88FFFFFF), RoundedCornerShape(3.dp)))
+            }
         }
-        Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             previewBackgrounds.forEachIndexed { i, name ->
                 FilterChip(selected = bg == i, onClick = { onBg(i) }, label = { Text(name, fontSize = 12.sp) })
             }
+            Text("Drag the bar or pinch to resize. Double-tap to fit.", fontSize = 11.sp, color = Color(0xAAFFFFFF), modifier = Modifier.weight(1f))
         }
     }
 }

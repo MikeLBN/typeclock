@@ -10,10 +10,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import app.typeclock.legacy.v102 as r102
-import app.typeclock.legacy.v106 as r106
-import app.typeclock.legacy.v108 as r108
-import app.typeclock.legacy.v1012 as r1012
 
 /**
  * Settings saved by each earlier release, made with that release's own code (copied into
@@ -51,45 +47,45 @@ class LegacyStylesTest {
 
     @Test
     fun release108And1012SectionsKeepEveryChange() {
-        val s108 = r108.ElementStyle(
-            visible = false, format = "H.mm", text = "Hi {time:HH:mm} {battery}%", name = "Mine", placement = r108.Placement.NEXT_TO,
-            locale = "pl", textCase = r108.TextCase.UPPER, font = "file:My Font.ttf", ttcIndex = 2, size = 41f, weight = 650,
+        val s108 = app.typeclock.legacy.v108.ElementStyle(
+            visible = false, format = "H.mm", text = "Hi {time:HH:mm} {battery}%", name = "Mine", placement = app.typeclock.legacy.v108.Placement.NEXT_TO,
+            locale = "pl", textCase = app.typeclock.legacy.v108.TextCase.UPPER, font = "file:My Font.ttf", ttcIndex = 2, size = 41f, weight = 650,
             italic = true, axes = mapOf("wdth" to 80f, "GRAD" to -50f), features = mapOf("tnum" to 1), extraFeatures = "'cv05' 2",
             letterSpacing = 0.31f, lineHeight = 1.4f, stretch = 87.5f, slant = 0.2f, fakeBold = true, tightBounds = false,
-            fillEnabled = false, fillMode = r108.FillMode.GRADIENT, color = 0x11223344, color2 = 0x55667788, gradientAngle = 33f,
+            fillEnabled = false, fillMode = app.typeclock.legacy.v108.FillMode.GRADIENT, color = 0x11223344, color2 = 0x55667788, gradientAngle = 33f,
             opacity = 0.7f, strokeWidth = 3f, strokeColor = 0x01020304, shadowRadius = 5f, shadowDx = 2f, shadowDy = -3f,
-            shadowColor = 0x09080706, align = r108.Align.END, offsetX = 7f, offsetY = -9f,
+            shadowColor = 0x09080706, align = app.typeclock.legacy.v108.Align.END, offsetX = 7f, offsetY = -9f,
         )
-        val layout108 = r108.LayoutStyle(
-            gap = 17f, crossAlign = r108.Align.START, scaleMode = r108.ScaleMode.FILL, hAlign = r108.Align.END, vAlign = r108.Align.START,
-            padding = 3f, bgColor = 0x33000000, bgRadius = 5f, tapAction = r108.TapAction.EDIT,
+        val layout108 = app.typeclock.legacy.v108.LayoutStyle(
+            gap = 17f, crossAlign = app.typeclock.legacy.v108.Align.START, scaleMode = app.typeclock.legacy.v108.ScaleMode.FILL, hAlign = app.typeclock.legacy.v108.Align.END, vAlign = app.typeclock.legacy.v108.Align.START,
+            padding = 3f, bgColor = 0x33000000, bgRadius = 5f, tapAction = app.typeclock.legacy.v108.TapAction.EDIT,
         )
-        val w108 = r108.WidgetStyle(sections = listOf(r108.ClockSection, s108, r108.DateSection.copy(size = 12f)), layout = layout108, v = 2)
-        val saved108 = r108.StyleJson.encode(w108)
+        val w108 = app.typeclock.legacy.v108.WidgetStyle(sections = listOf(app.typeclock.legacy.v108.ClockSection, s108, app.typeclock.legacy.v108.DateSection.copy(size = 12f)), layout = layout108, v = 2)
+        val saved108 = app.typeclock.legacy.v108.StyleJson.encode(w108)
         val now108 = current(saved108)
         assertKept("1.0.8", tree(saved108), tree(StyleJson.encode(now108)))
         assertEquals("Hi {time:HH:mm} {battery}%", now108.sections[1].text)
         assertEquals(3, now108.sections.size)
 
-        val s1012 = r1012.ElementStyle(
-            text = "{date:EEEE}", name = "Day", placement = r1012.Placement.ON_TOP, gapBefore = 22f,
+        val s1012 = app.typeclock.legacy.v1012.ElementStyle(
+            text = "{date:EEEE}", name = "Day", placement = app.typeclock.legacy.v1012.Placement.ON_TOP, gapBefore = 22f,
             boxColor = 0x44112233, boxPadX = 3f, boxPadY = 9f, boxRadius = 1f, size = 33f, color = 0x7F00FF00,
         )
-        val w1012 = r1012.WidgetStyle(sections = listOf(r1012.ClockSection.copy(gapBefore = 0f), s1012), v = 2)
-        val saved1012 = r1012.StyleJson.encode(w1012)
+        val w1012 = app.typeclock.legacy.v1012.WidgetStyle(sections = listOf(app.typeclock.legacy.v1012.ClockSection.copy(gapBefore = 0f), s1012), v = 2)
+        val saved1012 = app.typeclock.legacy.v1012.StyleJson.encode(w1012)
         assertKept("1.0.12", tree(saved1012), tree(StyleJson.encode(current(saved1012))))
     }
 
     @Test
     fun release102And106ClockAndDateKeepEveryChange() {
-        val clock106 = r106.DefaultClock.copy(
+        val clock106 = app.typeclock.legacy.v106.DefaultClock.copy(
             format = "h:mm a", font = "sys:serif", size = 90f, weight = 200, italic = true, letterSpacing = 0.5f, stretch = 75f,
-            color = 0x11223344, shadowRadius = 3f, align = r106.Align.START, offsetX = 4f, axes = mapOf("opsz" to 30f),
+            color = 0x11223344, shadowRadius = 3f, align = app.typeclock.legacy.v106.Align.START, offsetX = 4f, axes = mapOf("opsz" to 30f),
         )
-        val date106 = r106.DefaultDate.copy(format = "EEE d MMM", size = 22f, visible = false, color = 0x55667788, tightBounds = false)
-        for (stack in r106.Stack.values()) {
-            val w = r106.WidgetStyle(clock106, date106, r106.LayoutStyle(stack = stack, gap = 13f, padding = 2f, tapAction = r106.TapAction.NONE))
-            val saved = r106.StyleJson.encode(w)
+        val date106 = app.typeclock.legacy.v106.DefaultDate.copy(format = "EEE d MMM", size = 22f, visible = false, color = 0x55667788, tightBounds = false)
+        for (stack in app.typeclock.legacy.v106.Stack.values()) {
+            val w = app.typeclock.legacy.v106.WidgetStyle(clock106, date106, app.typeclock.legacy.v106.LayoutStyle(stack = stack, gap = 13f, padding = 2f, tapAction = app.typeclock.legacy.v106.TapAction.NONE))
+            val saved = app.typeclock.legacy.v106.StyleJson.encode(w)
             val now = current(saved)
             val t = tree(saved)
             val clock = now.sections.first { it.name == "Clock" }
@@ -107,12 +103,12 @@ class LegacyStylesTest {
             assertEquals(13f, now.layout.gap)
         }
 
-        val w102 = r102.WidgetStyle(
-            r102.DefaultClock.copy(format = "HH:mm", scaleX = 1.3f, size = 50f, color = 0x12345678),
-            r102.DefaultDate.copy(size = 30f),
-            r102.LayoutStyle(stack = r102.Stack.CLOCK_LEFT),
+        val w102 = app.typeclock.legacy.v102.WidgetStyle(
+            app.typeclock.legacy.v102.DefaultClock.copy(format = "HH:mm", scaleX = 1.3f, size = 50f, color = 0x12345678),
+            app.typeclock.legacy.v102.DefaultDate.copy(size = 30f),
+            app.typeclock.legacy.v102.LayoutStyle(stack = app.typeclock.legacy.v102.Stack.CLOCK_LEFT),
         )
-        val now102 = current(r102.StyleJson.encode(w102))
+        val now102 = current(app.typeclock.legacy.v102.StyleJson.encode(w102))
         assertEquals(50f, now102.sections[0].size)
         assertEquals(0x12345678, now102.sections[0].color)
         assertEquals(30f, now102.sections[1].size)
