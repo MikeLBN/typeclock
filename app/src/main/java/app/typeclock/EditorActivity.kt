@@ -87,6 +87,10 @@ import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.runtime.key
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.runtime.mutableFloatStateOf
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -171,13 +175,17 @@ fun EditorScreen(id: Int, initial: WidgetStyle, onDone: () -> Unit) {
     }
     val snap = remember(snapNow) { Renderer.snapshotFor(app) }
     var fits by remember { mutableStateOf(true) }
-    val preview by produceState<Bitmap?>(null, style, now, fontsVersion, snapNow) {
-        val w = (size.first * density).roundToInt()
-        val h = (size.second * density).roundToInt()
+    // how much the preview is enlarged over the real widget, set by the space the preview gets
+    var zoom by remember { mutableFloatStateOf(1f) }
+    val preview by produceState<Bitmap?>(null, style, now, fontsVersion, snapNow, zoom) {
         value = withContext(Dispatchers.Default) {
             runCatching {
-                fits = Renderer.fits(app, style, now, w, h, density)
-                Renderer.render(app, style, now, w, h, density)
+                fits = Renderer.fits(app, style, now, (size.first * density).roundToInt(), (size.second * density).roundToInt(), density)
+                // drawn at the size it's shown, so the enlarged preview stays sharp
+                var d = density * zoom
+                val px = size.first * size.second * d * d
+                if (px > 6_000_000f) d *= kotlin.math.sqrt(6_000_000f / px)
+                Renderer.render(app, style, now, (size.first * d).roundToInt(), (size.second * d).roundToInt(), d)
             }.getOrNull()
         }
     }
@@ -226,7 +234,7 @@ fun EditorScreen(id: Int, initial: WidgetStyle, onDone: () -> Unit) {
         },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().imePadding()) {
-            PreviewArea(preview, size, previewBg) { previewBg = it }
+            PreviewArea(preview, size, previewBg, onZoom = { zoom = it }) { previewBg = it }
             if (!fits) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -295,24 +303,29 @@ fun ElementStyle.withFont(ref: String) = copy(font = ref, ttcIndex = 0, axes = e
 private val previewBackgrounds = listOf("Dark", "Light", "Colorful")
 
 @Composable
-private fun PreviewArea(bmp: Bitmap?, size: Pair<Float, Float>, bg: Int, onBg: (Int) -> Unit) {
+private fun PreviewArea(bmp: Bitmap?, size: Pair<Float, Float>, bg: Int, onZoom: (Float) -> Unit, onBg: (Int) -> Unit) {
     val brush = when (bg) {
         1 -> Brush.linearGradient(listOf(Color(0xFFECEFF4), Color(0xFFCFD8E3)))
         2 -> Brush.linearGradient(listOf(Color(0xFF3A1C71), Color(0xFFD76D77), Color(0xFFFFAF7B)))
         else -> Brush.linearGradient(listOf(Color(0xFF1B2430), Color(0xFF0E1116)))
     }
-    Column(Modifier.fillMaxWidth().background(brush).padding(12.dp)) {
-        Box(Modifier.fillMaxWidth().height(190.dp), contentAlignment = Alignment.Center) {
-            Box(
-                Modifier.aspectRatio(size.first / size.second, matchHeightConstraintsFirst = size.first / size.second < 2f)
-                    .border(1.dp, Color(0x55FFFFFF)),
-            ) {
+    // As large as fits: the full width, and up to 45% of the screen's height.
+    val maxH = (LocalConfiguration.current.screenHeightDp * 0.45f).dp
+    val ratio = (size.first / size.second).coerceIn(0.1f, 20f)
+    Column(Modifier.fillMaxWidth().background(brush).padding(horizontal = 8.dp, vertical = 8.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            var w = maxWidth
+            var h = w / ratio
+            if (h > maxH) { h = maxH; w = h * ratio }
+            val z = w.value / size.first
+            LaunchedEffect(z) { onZoom(z) }
+            Box(Modifier.size(w, h).border(1.dp, Color(0x55FFFFFF))) {
                 if (bmp != null) {
                     Image(bmp.asImageBitmap(), "Widget preview", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                 }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             previewBackgrounds.forEachIndexed { i, name ->
                 FilterChip(selected = bg == i, onClick = { onBg(i) }, label = { Text(name, fontSize = 12.sp) })
             }
@@ -382,10 +395,16 @@ fun ElementEditor(
         LaunchedEffect(s.text) {
             if (s.text != field.text) field = TextFieldValue(s.text, TextRange(s.text.length))
         }
+        // Adds at the cursor (or the end) and never removes anything already there, even selected text.
         fun insert(token: String) {
-            val sel = field.selection
-            val t = field.text.replaceRange(sel.min, sel.max, token)
-            field = TextFieldValue(t, TextRange(sel.min + token.length))
+            val cur = if (field.text == s.text) field else TextFieldValue(s.text, TextRange(s.text.length))
+            val at = cur.selection.max.coerceIn(0, cur.text.length)
+            val before = cur.text.getOrNull(at - 1)
+            val after = cur.text.getOrNull(at)
+            val add = (if (before != null && !before.isWhitespace()) " " else "") + token +
+                (if (after != null && !after.isWhitespace()) " " else "")
+            val t = cur.text.substring(0, at) + add + cur.text.substring(at)
+            field = TextFieldValue(t, TextRange(at + add.length))
             onChange(s.copy(text = t))
         }
         val err = remember(s.text) { Template.error(s.text) }
@@ -408,9 +427,10 @@ fun ElementEditor(
             modifier = Modifier.fillMaxWidth(),
             maxLines = 5,
         )
+        Hint("Tap an example or a variable to add it where the cursor is. Nothing already in the text is removed.")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             textPresets.forEach { p ->
-                SuggestionChip(onClick = { onChange(s.copy(text = p)) }, label = { Text(p.replace("\n", "↵")) })
+                SuggestionChip(onClick = { insert(p) }, label = { Text(p.replace("\n", "↵")) })
             }
         }
         TextButton(onClick = { showVars = !showVars }) { Text(if (showVars) "Hide variables" else "Insert a variable") }
