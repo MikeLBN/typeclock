@@ -173,5 +173,23 @@ class RendererTest {
         check("boxed", w(ClockSection.copy(boxColor = Color.BLUE, boxRadius = 20f), DateSection.copy(boxColor = Color.RED)))
         report()
     }
+
+    @Test
+    fun rotatedSectionsAreNeverCutOff() {
+        for (a in listOf(30f, 90f, -90f, 180f, -135f)) {
+            check(
+                "rotated $a",
+                w(
+                    ClockSection.copy(rotation = a, letterSpacing = 0.3f),
+                    DateSection.copy(rotation = -a, placement = Placement.NEXT_TO, boxColor = Color.BLUE, shadowColor = Color.BLACK, shadowRadius = 4f, shadowDx = 6f),
+                    DateSection.copy(text = "{battery}% {network}", rotation = a / 2),
+                ),
+            )
+        }
+        report()
+        // a quarter turn swaps width and height in the layout
+        val b = Renderer.measure(c, ClockSection.copy(rotation = 90f), "20:48", 2f)!!
+        assertTrue(abs(b.lw - b.inkH) < 0.01f && abs(b.lh - b.inkW) < 0.01f)
+    }
 }
 

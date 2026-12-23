@@ -49,7 +49,9 @@ For each section:
   name or code. Icon fonts' private-use glyphs get their own tab
 - **Spacing and shape**: letter spacing, line height, slant, trim to the letters
 - **Color**: solid or two-color gradient at any angle, opacity, hollow letters
-- **Outline**, **shadow / glow**, **alignment** and **nudging** in dp
+- **Background**: an optional box behind the section, with its own color, padding and corners
+- **Outline**, **shadow / glow**, **alignment**, **rotation** (the row makes room for it) and
+  **nudging** in dp
 
 For the whole widget: gap between sections and rows, how sections in a row line up, keep sizes /
 shrink to fit / fill, placement, padding, background color and corners, and what a tap opens.

@@ -44,7 +44,34 @@ object Renderer {
         val density: Float,
         val boxX: Float = 0f,   // the section's own background padding, inside inkW / inkH
         val boxY: Float = 0f,
-    )
+        val rot: Float = 0f,
+    ) {
+        // The box the section takes in the layout: the unrotated box turned by rot.
+        val lw: Float
+        val lh: Float
+        val lpadL: Float
+        val lpadT: Float
+        val lpadR: Float
+        val lpadB: Float
+
+        init {
+            if (rot % 360f == 0f) {
+                lw = inkW; lh = inkH; lpadL = padL; lpadT = padT; lpadR = padR; lpadB = padB
+            } else {
+                val a = Math.toRadians(rot.toDouble())
+                val c = abs(cos(a)).toFloat()
+                val sn = abs(sin(a)).toFloat()
+                lw = inkW * c + inkH * sn
+                lh = inkW * sn + inkH * c
+                val ow = inkW + padL + padR
+                val oh = inkH + padT + padB
+                val skew = abs(padR - padL) / 2f + abs(padB - padT) / 2f
+                val ex = (ow * c + oh * sn - lw) / 2f + skew
+                val ey = (ow * sn + oh * c - lh) / 2f + skew
+                lpadL = ex; lpadR = ex; lpadT = ey; lpadB = ey
+            }
+        }
+    }
 
     fun paintFor(c: Context, s: ElementStyle, density: Float): Paint {
         val r = Fonts.resolve(c, s)
@@ -194,7 +221,7 @@ object Renderer {
         val bx = if (boxed) max(0f, s.boxPadX) * density else 0f
         val by = if (boxed) max(0f, s.boxPadY) * density else 0f
         for (i in lines.indices) { xs[i] += bx; ys[i] += by }
-        return Block(s, p, lines, xs, ys, inkW + 2 * bx, bottom - top + 2 * by, padL, padT, padR, padB, density, bx, by)
+        return Block(s, p, lines, xs, ys, inkW + 2 * bx, bottom - top + 2 * by, padL, padT, padR, padB, density, bx, by, s.rotation)
     }
 
     private fun alignIn(a: Align, outer: Float, inner: Float) = when (a) {
@@ -241,16 +268,16 @@ object Renderer {
         for ((ri, row) in rows.withIndex()) {
             if (ri > 0) y += (row.first().first().s.gapBefore?.times(density)) ?: gap
             val start = order.size
-            val rowH = row.maxOf { g -> g.maxOf { it.inkH } }
+            val rowH = row.maxOf { g -> g.maxOf { it.lh } }
             var x = 0f
             for ((gi, g) in row.withIndex()) {
                 if (gi > 0) x += (g.first().s.gapBefore?.times(density)) ?: gap
-                val gw = g.maxOf { it.inkW }
-                val gh = g.maxOf { it.inkH }
+                val gw = g.maxOf { it.lw }
+                val gh = g.maxOf { it.lh }
                 val gy = alignIn(l.crossAlign, rowH, gh)
                 for (b in g) {
                     order += b
-                    pos += PointF(x + alignIn(b.s.align, gw, b.inkW), y + gy + alignIn(l.crossAlign, gh, b.inkH))
+                    pos += PointF(x + alignIn(b.s.align, gw, b.lw), y + gy + alignIn(l.crossAlign, gh, b.lh))
                 }
                 x += gw
             }
@@ -267,7 +294,7 @@ object Renderer {
         order.forEachIndexed { i, b ->
             val p = pos[i]
             p.offset(b.s.offsetX * density, b.s.offsetY * density)
-            val r = RectF(p.x - b.padL, p.y - b.padT, p.x + b.inkW + b.padR, p.y + b.inkH + b.padB)
+            val r = RectF(p.x - b.lpadL, p.y - b.lpadT, p.x + b.lw + b.lpadR, p.y + b.lh + b.lpadB)
             if (i == 0) u.set(r) else u.union(r)
         }
         return Arranged(order, pos, u)
@@ -336,6 +363,11 @@ object Renderer {
         val d = b.density
         cv.save()
         cv.translate(x, y)
+        if (b.rot % 360f != 0f) {
+            cv.translate(b.lw / 2f, b.lh / 2f)
+            cv.rotate(b.rot)
+            cv.translate(-b.inkW / 2f, -b.inkH / 2f)
+        }
         if (Color.alpha(s.boxColor) > 0) {
             val bp = Paint(Paint.ANTI_ALIAS_FLAG)
             bp.color = s.boxColor

@@ -29,6 +29,7 @@ data class ElementStyle(
     val boxPadX: Float = 10f,
     val boxPadY: Float = 4f,
     val boxRadius: Float = 12f,
+    val rotation: Float = 0f,              // degrees, clockwise, around the section's center
     val locale: String = "",              // BCP-47 tag, "" = phone language
     val textCase: TextCase = TextCase.AS_IS,
     val font: String = "sys:sans-serif",  // "sys:<family>" or "file:<imported file name>"

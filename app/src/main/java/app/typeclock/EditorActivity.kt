@@ -588,6 +588,13 @@ fun ElementEditor(
     Section("Position") {
         Choice("Line up", listOf(Align.START to "Left", Align.CENTER to "Center", Align.END to "Right"), s.align) { onChange(s.copy(align = it)) }
         Hint("Lines up the lines of a multi-line text. When this section starts a row, it also lines the whole row up left, center or right. On top of another section, it lines it up inside that one.")
+        ValueSlider("Rotate", s.rotation, -180f..180f, decimals = 0, unit = "°", default = 0f, onChange = { onChange(s.copy(rotation = it)) })
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(-90f, -45f, 0f, 45f, 90f, 180f).forEach { a ->
+                FilterChip(selected = s.rotation == a, onClick = { onChange(s.copy(rotation = a)) }, label = { Text(fmtNum(a, 0) + "°") })
+            }
+        }
+        Hint("Turns the section around its center, clockwise. The row makes room for the turned section.")
         ValueSlider("Nudge right", s.offsetX, -300f..300f, decimals = 0, unit = " dp", default = 0f, onChange = { onChange(s.copy(offsetX = it)) })
         ValueSlider("Nudge down", s.offsetY, -300f..300f, decimals = 0, unit = " dp", default = 0f, onChange = { onChange(s.copy(offsetY = it)) })
     }
