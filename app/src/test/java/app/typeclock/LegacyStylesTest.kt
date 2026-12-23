@@ -40,6 +40,8 @@ class LegacyStylesTest {
     }
 
     private fun current(saved: String): WidgetStyle {
+        // also read strictly, without the salvage path, so a release that can't read older settings shows up here
+        json.decodeFromString(WidgetStyle.serializer(), saved)
         val s = StyleJson.decode(saved)
         assertNotNull("couldn't read: $saved", s)
         return s!!

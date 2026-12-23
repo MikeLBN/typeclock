@@ -222,6 +222,38 @@ fun EditorScreen(id: Int, initial: WidgetStyle, onStyle: (WidgetStyle) -> Unit, 
         }
     }
 
+    var layouts by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var layoutsVersion by remember { mutableIntStateOf(0) }
+    var exportName by remember { mutableStateOf("") }
+    var exportStyle by remember { mutableStateOf<WidgetStyle?>(null) }
+    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val st = exportStyle
+        if (uri != null && st != null) scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { Layouts.export(app, exportName, st, uri) } }
+            Toast.makeText(ctx, if (r.isSuccess) "Exported $exportName" else (r.exceptionOrNull()?.message ?: "Couldn't export"), Toast.LENGTH_SHORT).show()
+        }
+    }
+    fun exportLayout(name: String, st: WidgetStyle) {
+        exportName = name
+        exportStyle = st
+        exporter.launch(name.replace(Regex("[^A-Za-z0-9 ._()-]"), "_") + ".typeclock")
+    }
+    val layoutImporter = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) scope.launch {
+            val results = withContext(Dispatchers.IO) { uris.map { u -> runCatching { Layouts.import(app, u, "Imported layout") } } }
+            val ok = results.mapNotNull { it.getOrNull() }
+            val bad = results.mapNotNull { it.exceptionOrNull()?.message }
+            fontsVersion++
+            layoutsVersion++
+            layouts = ok.isNotEmpty()
+            Toast.makeText(
+                ctx,
+                (if (ok.isNotEmpty()) "Added " + ok.joinToString(", ") + ". " else "") + bad.distinct().joinToString(" "),
+                Toast.LENGTH_LONG,
+            ).show()
+        }
+    }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { Fonts.import(app, uri) } }
@@ -235,6 +267,26 @@ fun EditorScreen(id: Int, initial: WidgetStyle, onStyle: (WidgetStyle) -> Unit, 
 
     if (history) {
         HistoryDialog(id, onDismiss = { history = false }) { style = it; history = false }
+    }
+    if (saving) {
+        SaveLayoutDialog(onDismiss = { saving = false }) { name ->
+            val n = name.trim().ifBlank { "Layout" }
+            val exists = n in Layouts.names(app)
+            Layouts.put(app, n, style)
+            layoutsVersion++
+            saving = false
+            Toast.makeText(ctx, if (exists) "Replaced layout $n" else "Saved layout $n", Toast.LENGTH_SHORT).show()
+        }
+    }
+    if (layouts) {
+        LayoutsDialog(
+            layoutsVersion,
+            onDismiss = { layouts = false },
+            onApply = { st -> style = st; layouts = false },
+            onExport = { n, st -> exportLayout(n, st) },
+            onImport = { layoutImporter.launch(arrayOf("*/*")) },
+            onChanged = { layoutsVersion++ },
+        )
     }
 
     Scaffold(
@@ -260,6 +312,13 @@ fun EditorScreen(id: Int, initial: WidgetStyle, onStyle: (WidgetStyle) -> Unit, 
                             if (pasted != null) style = pasted
                             else Toast.makeText(ctx, "The clipboard doesn't hold a Typeclock style", Toast.LENGTH_SHORT).show()
                         })
+                        DropdownMenuItem(text = { Text("Save as layout") }, onClick = { menu = false; saving = true })
+                        DropdownMenuItem(text = { Text("Layouts") }, onClick = { menu = false; layouts = true })
+                        DropdownMenuItem(text = { Text("Export this widget") }, onClick = {
+                            menu = false
+                            exportLayout("${kind.title} widget", style)
+                        })
+                        DropdownMenuItem(text = { Text("Import layout") }, onClick = { menu = false; layoutImporter.launch(arrayOf("*/*")) })
                         DropdownMenuItem(text = { Text("Earlier versions") }, onClick = {
                             menu = false
                             history = true
@@ -955,4 +1014,104 @@ private fun HistoryDialog(id: Int, onDismiss: () -> Unit, onPick: (WidgetStyle) 
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
     )
+}
+
+@Composable
+private fun SaveLayoutDialog(onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    val app = LocalContext.current.applicationContext
+    var name by remember { mutableStateOf(Layouts.freeName(app, "My layout")) }
+    val exists = name.trim() in Layouts.names(app)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Save as layout") },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it.take(60) },
+                label = { Text("Name") },
+                supportingText = { Text(if (exists) "A layout with this name gets replaced" else "Saves every section and the layout settings") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = { TextButton(onClick = { onSave(name) }, enabled = name.isNotBlank()) { Text(if (exists) "Replace" else "Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** Saved layouts: apply one to this widget, export it to a file, rename or delete it. */
+@Composable
+private fun LayoutsDialog(
+    version: Int,
+    onDismiss: () -> Unit,
+    onApply: (WidgetStyle) -> Unit,
+    onExport: (String, WidgetStyle) -> Unit,
+    onImport: () -> Unit,
+    onChanged: () -> Unit,
+) {
+    val app = LocalContext.current.applicationContext
+    val names = remember(version) { Layouts.names(app) }
+    var deleting by remember { mutableStateOf<String?>(null) }
+    var renaming by remember { mutableStateOf<String?>(null) }
+    var newName by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Layouts") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (names.isEmpty()) Text("No saved layouts yet. Use Save as layout in the menu, or import a .typeclock file.")
+                names.forEach { n ->
+                    val st = remember(n, version) { Layouts.get(app, n) }
+                    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                        Text(n, style = MaterialTheme.typography.titleSmall)
+                        if (st != null) {
+                            Text(
+                                st.sections.mapIndexed { i, x -> sectionTitle(x, i) }.joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                            )
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = { st?.let(onApply) }, enabled = st != null) { Text("Apply") }
+                            TextButton(onClick = { st?.let { onExport(n, it) } }, enabled = st != null) { Text("Export") }
+                            TextButton(onClick = { renaming = n; newName = n }) { Text("Rename") }
+                            TextButton(onClick = { deleting = n }) { Text("Delete") }
+                        }
+                    }
+                }
+                Hint("Apply replaces this widget's sections and layout. Earlier versions in the menu brings the previous look back. An exported file carries the imported fonts the layout uses.")
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        dismissButton = { TextButton(onClick = onImport) { Text("Import") } },
+    )
+    deleting?.let { n ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Delete layout $n?") },
+            text = { Text("Widgets that use it keep their look. Only the saved layout goes away.") },
+            confirmButton = { TextButton(onClick = { Layouts.delete(app, n); deleting = null; onChanged() }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
+        )
+    }
+    renaming?.let { n ->
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text("Rename layout") },
+            text = { OutlinedTextField(value = newName, onValueChange = { newName = it.take(60) }, singleLine = true) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val to = newName.trim()
+                        if (to.isNotEmpty() && to != n) Layouts.rename(app, n, if (to in Layouts.names(app)) Layouts.freeName(app, to) else to)
+                        renaming = null
+                        onChanged()
+                    },
+                    enabled = newName.isNotBlank(),
+                ) { Text("Rename") }
+            },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } },
+        )
+    }
 }

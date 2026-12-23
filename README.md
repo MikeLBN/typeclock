@@ -55,7 +55,9 @@ For each section:
 
 For the whole widget: gap between sections and rows, how sections in a row line up, keep sizes /
 shrink to fit / fill, placement, padding, background color and corners, and what a tap opens.
-Styles can be copied and pasted between widgets. Every number has − and + buttons
+Styles can be copied and pasted between widgets, and saved as **layouts** by name. A layout
+exports as one `.typeclock` file that carries the imported fonts it uses, and imports back on any
+phone. Each widget also keeps its earlier versions (Earlier versions in the editor's menu). Every number has − and + buttons
 (hold to repeat), and tapping the number lets you type an exact value.
 
 ## How it works
