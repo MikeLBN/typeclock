@@ -573,7 +573,7 @@ fun ElementEditor(
 
     Section("Position") {
         Choice("Line up", listOf(Align.START to "Left", Align.CENTER to "Center", Align.END to "Right"), s.align) { onChange(s.copy(align = it)) }
-        Hint("Lines up the lines of a multi-line format, and this ${what} against the other one when they're stacked.")
+        Hint("Lines up the lines of a multi-line text. When this section starts a row, it also lines the whole row up left, center or right. On top of another section, it lines it up inside that one.")
         ValueSlider("Nudge right", s.offsetX, -300f..300f, decimals = 0, unit = " dp", default = 0f, onChange = { onChange(s.copy(offsetX = it)) })
         ValueSlider("Nudge down", s.offsetY, -300f..300f, decimals = 0, unit = " dp", default = 0f, onChange = { onChange(s.copy(offsetY = it)) })
     }
