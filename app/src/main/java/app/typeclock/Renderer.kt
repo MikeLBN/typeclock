@@ -42,6 +42,8 @@ object Renderer {
         val padR: Float,
         val padB: Float,
         val density: Float,
+        val boxX: Float = 0f,   // the section's own background padding, inside inkW / inkH
+        val boxY: Float = 0f,
     )
 
     fun paintFor(c: Context, s: ElementStyle, density: Float): Paint {
@@ -187,7 +189,12 @@ object Renderer {
             padL += max(0f, r - dx); padR += max(0f, r + dx)
             padT += max(0f, r - dy); padB += max(0f, r + dy)
         }
-        return Block(s, p, lines, xs, ys, inkW, bottom - top, padL, padT, padR, padB, density)
+        // A section background takes room in the layout, so the text sits inside its padding.
+        val boxed = Color.alpha(s.boxColor) > 0
+        val bx = if (boxed) max(0f, s.boxPadX) * density else 0f
+        val by = if (boxed) max(0f, s.boxPadY) * density else 0f
+        for (i in lines.indices) { xs[i] += bx; ys[i] += by }
+        return Block(s, p, lines, xs, ys, inkW + 2 * bx, bottom - top + 2 * by, padL, padT, padR, padB, density, bx, by)
     }
 
     private fun alignIn(a: Align, outer: Float, inner: Float) = when (a) {
@@ -231,12 +238,13 @@ object Renderer {
         class RowBox(val start: Int, val w: Float, val h: Float, val align: Align)
         val boxes = ArrayList<RowBox>()
         var y = 0f
-        for (row in rows) {
+        for ((ri, row) in rows.withIndex()) {
+            if (ri > 0) y += (row.first().first().s.gapBefore?.times(density)) ?: gap
             val start = order.size
             val rowH = row.maxOf { g -> g.maxOf { it.inkH } }
             var x = 0f
             for ((gi, g) in row.withIndex()) {
-                if (gi > 0) x += gap
+                if (gi > 0) x += (g.first().s.gapBefore?.times(density)) ?: gap
                 val gw = g.maxOf { it.inkW }
                 val gh = g.maxOf { it.inkH }
                 val gy = alignIn(l.crossAlign, rowH, gh)
@@ -247,7 +255,7 @@ object Renderer {
                 x += gw
             }
             boxes += RowBox(start, x, rowH, row.first().first().s.align)
-            y += rowH + gap
+            y += rowH
         }
         val contentW = boxes.maxOf { it.w }
         for ((ri, r) in boxes.withIndex()) {
@@ -308,13 +316,13 @@ object Renderer {
         return bmp
     }
 
-    private fun gradient(s: ElementStyle, w: Float, h: Float): Shader {
+    private fun gradient(s: ElementStyle, w: Float, h: Float, ox: Float, oy: Float): Shader {
         val a = Math.toRadians(s.gradientAngle.toDouble())
         val cs = cos(a).toFloat()
         val sn = sin(a).toFloat()
         val half = max(1f, (abs(w * cs) + abs(h * sn)) / 2f)
-        val cx = w / 2f
-        val cy = h / 2f
+        val cx = ox + w / 2f
+        val cy = oy + h / 2f
         return LinearGradient(cx - cs * half, cy - sn * half, cx + cs * half, cy + sn * half, s.color, s.color2, Shader.TileMode.CLAMP)
     }
 
@@ -328,12 +336,18 @@ object Renderer {
         val d = b.density
         cv.save()
         cv.translate(x, y)
+        if (Color.alpha(s.boxColor) > 0) {
+            val bp = Paint(Paint.ANTI_ALIAS_FLAG)
+            bp.color = s.boxColor
+            val r = max(0f, s.boxRadius) * d
+            cv.drawRoundRect(0f, 0f, b.inkW, b.inkH, r, r, bp)
+        }
         val layered = s.opacity < 0.999f
         if (layered) {
             cv.saveLayerAlpha(-b.padL, -b.padT, b.inkW + b.padR, b.inkH + b.padB, (s.opacity.coerceIn(0f, 1f) * 255).roundToInt())
         }
         val stroke = s.strokeWidth > 0f
-        val shader = if (s.fillMode == FillMode.GRADIENT) gradient(s, b.inkW, b.inkH) else null
+        val shader = if (s.fillMode == FillMode.GRADIENT) gradient(s, b.inkW - 2 * b.boxX, b.inkH - 2 * b.boxY, b.boxX, b.boxY) else null
         fun setFill() {
             p.style = Paint.Style.FILL
             if (shader != null) { p.color = Color.BLACK; p.shader = shader } else { p.shader = null; p.color = s.color }

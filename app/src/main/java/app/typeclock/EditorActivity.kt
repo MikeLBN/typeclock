@@ -270,7 +270,7 @@ fun EditorScreen(id: Int, initial: WidgetStyle, onDone: () -> Unit) {
                 if (shown < layoutTab) {
                     val i = shown
                     key(i, sections.size) {
-                        ElementEditor(sections[i], i, sections.size, fontsVersion, now, snap,
+                        ElementEditor(sections[i], i, sections.size, fontsVersion, now, snap, style.layout.gap,
                             onChange = { e -> setSections(style.sections.mapIndexed { k, x -> if (k == i) e else x }) },
                             onImport = { importFor = i; importer.launch(arrayOf("*/*")) },
                             onMove = { d ->
@@ -346,6 +346,7 @@ fun ElementEditor(
     fontsVersion: Int,
     now: ZonedDateTime,
     snap: () -> DeviceSnapshot,
+    sharedGap: Float,
     onChange: (ElementStyle) -> Unit,
     onImport: () -> Unit,
     onMove: (Int) -> Unit,
@@ -378,6 +379,13 @@ fun ElementEditor(
                 listOf(Placement.NEW_ROW to "On a new row", Placement.NEXT_TO to "Next to the previous", Placement.ON_TOP to "On top of the previous"),
                 s.placement,
             ) { onChange(s.copy(placement = it)) }
+            if (s.placement != Placement.ON_TOP) {
+                ValueSlider(
+                    if (s.placement == Placement.NEW_ROW) "Gap above this row" else "Gap before this section",
+                    s.gapBefore ?: sharedGap, -60f..120f, decimals = 0, unit = " dp",
+                    onChange = { onChange(s.copy(gapBefore = it)) },
+                )
+            }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             OutlinedButton(onClick = { onMove(-1) }, enabled = index > 0) { Text("Move earlier") }
@@ -563,6 +571,20 @@ fun ElementEditor(
         ColorRow("Color", s.shadowColor) { onChange(s.copy(shadowColor = it)) }
     }
 
+    Section("Background") {
+        val on = android.graphics.Color.alpha(s.boxColor) > 0
+        SwitchRow("Background behind this section", on, "A colored box around the text, with its own padding and corners") {
+            onChange(s.copy(boxColor = if (it) 0x66000000 else 0))
+        }
+        if (on) {
+            ColorRow("Color", s.boxColor) { onChange(s.copy(boxColor = it)) }
+            ValueSlider("Padding left and right", s.boxPadX, 0f..60f, decimals = 0, unit = " dp", default = 10f, onChange = { onChange(s.copy(boxPadX = it)) })
+            ValueSlider("Padding top and bottom", s.boxPadY, 0f..60f, decimals = 0, unit = " dp", default = 4f, onChange = { onChange(s.copy(boxPadY = it)) })
+            ValueSlider("Corner radius", s.boxRadius, 0f..80f, decimals = 0, unit = " dp", default = 12f, onChange = { onChange(s.copy(boxRadius = it)) })
+            Hint("Turn off \"Trim to the letters\" (Spacing and shape) to size the box by the font's full line height instead of the letters.")
+        }
+    }
+
     Section("Position") {
         Choice("Line up", listOf(Align.START to "Left", Align.CENTER to "Center", Align.END to "Right"), s.align) { onChange(s.copy(align = it)) }
         Hint("Lines up the lines of a multi-line text. When this section starts a row, it also lines the whole row up left, center or right. On top of another section, it lines it up inside that one.")
@@ -618,11 +640,10 @@ private fun FontRow(ref: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 fun LayoutEditor(l: LayoutStyle, onChange: (LayoutStyle) -> Unit) {
     Section("Arrangement", initiallyOpen = true) {
-        ValueSlider("Gap", l.gap, -60f..120f, decimals = 0, unit = " dp", default = 6f, onChange = { onChange(l.copy(gap = it)) })
         Choice("Sections side by side or on top line up", listOf(Align.START to "Top", Align.CENTER to "Middle", Align.END to "Bottom"), l.crossAlign) {
             onChange(l.copy(crossAlign = it))
         }
-        Hint("Each section's tab says whether it starts a new row, sits next to the previous section, or sits on top of it. Each row lines up left, center or right by its first section's Line up setting (Position).")
+        Hint("Each section's tab says whether it starts a new row, sits next to the previous section, or sits on top of it, and sets its own gap. Each row lines up left, center or right by its first section's Line up setting (Position).")
     }
     Section("Size and place in the widget", initiallyOpen = true) {
         Choice(null, listOf(ScaleMode.FIXED to "Keep my sizes", ScaleMode.SHRINK to "Shrink to fit", ScaleMode.FILL to "Fill the widget"), l.scaleMode) {

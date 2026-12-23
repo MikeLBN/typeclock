@@ -153,4 +153,25 @@ class RendererTest {
         assertTrue(Renderer.fits(c, big, times[0], 4000, 1200, 2f))
         assertTrue(Renderer.fits(c, big.copy(layout = layout), times[0], 300, 120, 2f))
     }
+
+    @Test
+    fun ownGapsAndBackgrounds() {
+        val a = DateSection.copy(name = "a", text = "Top")
+        val b = DateSection.copy(name = "b", text = "Middle", gapBefore = 30f)
+        val c2 = DateSection.copy(name = "c", text = "Right", placement = Placement.NEXT_TO, gapBefore = 15f)
+        val st = w(a, b, c2)
+        val r = Renderer.arrange(c, st, times[0], 2f)!!
+        val pa = r.pos[0]; val pb = r.pos[1]; val pc = r.pos[2]
+        val rowH = r.order[0].inkH
+        assertTrue("row gap", abs(pb.y - (pa.y + rowH + 60f)) < 0.5f)
+        assertTrue("side gap", abs(pc.x - (pb.x + r.order[1].inkW + 30f)) < 0.5f)
+
+        val plain = Renderer.measure(c, a, "Top", 2f)!!
+        val boxed = Renderer.measure(c, a.copy(boxColor = Color.BLUE, boxPadX = 10f, boxPadY = 4f), "Top", 2f)!!
+        assertTrue(abs(boxed.inkW - plain.inkW - 40f) < 0.01f)
+        assertTrue(abs(boxed.inkH - plain.inkH - 16f) < 0.01f)
+        check("boxed", w(ClockSection.copy(boxColor = Color.BLUE, boxRadius = 20f), DateSection.copy(boxColor = Color.RED)))
+        report()
+    }
 }
+

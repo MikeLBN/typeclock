@@ -24,6 +24,11 @@ data class ElementStyle(
     val text: String = "",
     val name: String = "",
     val placement: Placement = Placement.NEW_ROW,
+    val gapBefore: Float? = null,          // dp before this section; null = the widget's old shared gap
+    val boxColor: Int = 0,                 // background behind this section; fully clear = none
+    val boxPadX: Float = 10f,
+    val boxPadY: Float = 4f,
+    val boxRadius: Float = 12f,
     val locale: String = "",              // BCP-47 tag, "" = phone language
     val textCase: TextCase = TextCase.AS_IS,
     val font: String = "sys:sans-serif",  // "sys:<family>" or "file:<imported file name>"
