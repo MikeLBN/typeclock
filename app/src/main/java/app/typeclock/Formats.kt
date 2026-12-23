@@ -27,13 +27,15 @@ object Formats {
         } catch (e: Exception) {
             "?"
         }
-        return when (case) {
-            TextCase.AS_IS -> raw
-            TextCase.UPPER -> raw.uppercase(loc)
-            TextCase.LOWER -> raw.lowercase(loc)
-            TextCase.TITLE -> raw.split(" ").joinToString(" ") { w ->
-                w.replaceFirstChar { if (it.isLowerCase()) it.titlecase(loc) else it.toString() }
-            }
+        return cased(raw, case, loc)
+    }
+
+    fun cased(raw: String, case: TextCase, loc: Locale): String = when (case) {
+        TextCase.AS_IS -> raw
+        TextCase.UPPER -> raw.uppercase(loc)
+        TextCase.LOWER -> raw.lowercase(loc)
+        TextCase.TITLE -> raw.split(" ").joinToString(" ") { w ->
+            w.replaceFirstChar { if (it.isLowerCase()) it.titlecase(loc) else it.toString() }
         }
     }
 

@@ -139,7 +139,7 @@ object WidgetUpdater {
                     val bmp = Renderer.render(c, style, now, (w * f).roundToInt(), (h * f).roundToInt(), density * f)
                     val views = RemoteViews(c.packageName, R.layout.widget)
                     views.setImageViewBitmap(R.id.image, bmp)
-                    views.setContentDescription(R.id.image, Renderer.description(style, now))
+                    views.setContentDescription(R.id.image, Renderer.description(c, style, now))
                     views.setOnClickPendingIntent(R.id.image, tapIntent(c, id, style.layout.tapAction))
                     m.updateAppWidget(id, views)
                     return

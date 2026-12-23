@@ -11,16 +11,31 @@ file manager. Newer releases install over the old one and keep your widgets.
 ## Widgets
 
 Three entries in the widget list: **Clock + date**, **Clock** and **Date**. They're the same
-widget with different starting styles: any of them can show the clock, the date or both.
+widget with different starting sections; any of them can hold whatever sections you like.
 Placing one opens the editor; later, tap the widget in the app (or long-press it on the home
 screen and tap its pencil, Android 12+).
 
 ## What the editor controls
 
-For the clock and the date separately:
+A widget is made of **sections**, up to 20. Each section has its own text and its own style, and
+goes on a new row, next to the previous section, or on top of it. Sections can be added,
+duplicated, moved and deleted.
 
-- **Text**: format pattern (Java date/time codes, new lines allowed, e.g. `HH\nmm` for stacked
-  hours), language for day and month names, letter case
+For each section:
+
+- **Text**: any words, with variables in braces, e.g. `{time:HH:mm}`, `Battery {battery}%` or
+  `Alarm {alarm:EEE HH:mm}`. New lines are allowed. A section whose variables are all empty
+  (no alarm set, not charging) hides itself. Language for day and month names, letter case
+- **Variables** (all read without asking for any permission):
+  - time and date: `{time:…}`, `{date:…}` with any Java date/time pattern
+  - alarm: `{alarm:…}` next alarm in any pattern, `{alarm-in}` time left until it
+  - battery: `{battery}` level, `{charging}` (Charging / Full), `{plugged}` (USB, Charger,
+    Wireless, Dock), `{charge-time}` until full, `{battery-temp}` in °C
+  - connection and sound: `{network}` (Wi-Fi, Mobile data, Ethernet, VPN, Offline), `{ringer}`
+    (Ring, Vibrate, Silent), `{dnd}` (Do Not Disturb), `{volume}` media volume
+  - phone: `{device}` name, `{model}`, `{android}` version, `{uptime}`, `{storage-free}`,
+    `{storage-total}`, `{memory-free}`
+  - `{{` and `}}` show a brace
 - **Font**: the fonts already on the phone or your own .ttf / .otf / .ttc files (the app ships
   no fonts of its own), size, weight, italic, fake bold, face inside a collection
 - **Stretch**: works like CSS `font-stretch`. It uses the font's `wdth` axis, or picks the
@@ -35,7 +50,7 @@ For the clock and the date separately:
 - **Color**: solid or two-color gradient at any angle, opacity, hollow letters
 - **Outline**, **shadow / glow**, **alignment** and **nudging** in dp
 
-For the whole widget: clock above, below, beside or on top of the date, gap, keep sizes /
+For the whole widget: gap between sections and rows, how sections in a row line up, keep sizes /
 shrink to fit / fill, placement, padding, background color and corners, and what a tap opens.
 Styles can be copied and pasted between widgets. Every number has − and + buttons
 (hold to repeat), and tapping the number lets you type an exact value.
@@ -43,7 +58,7 @@ Styles can be copied and pasted between widgets. Every number has − and + butt
 ## How it works
 
 Home screen widgets can't use font files, so each widget is drawn into an image with Android's
-own text engine and redrawn at every minute change. The redraw uses a non-waking alarm, so
+own text engine and redrawn at every minute change. Variables refresh at the same time. The redraw uses a non-waking alarm, so
 nothing runs while the screen is off; the minute catches up the moment the screen turns on.
 
 ## Build

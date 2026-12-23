@@ -12,6 +12,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import kotlin.math.abs
 
 /**
  * Draws real widgets with Android's own text engine and checks that no letter reaches the
@@ -55,8 +56,8 @@ class RendererTest {
             val b = Renderer.render(c, style, t, w, h, 2f)
             if (!anyInk(b)) { problems += "$name at ${t.toLocalTime()} drew nothing"; continue }
             val edge = inkOnEdge(b) ?: continue
-            val el = if (style.clock.visible) style.clock else style.date
-            val blk = Renderer.measure(c, el, t, 2f)
+            val el = style.sections.first { it.visible }
+            val blk = Renderer.measure(c, el, Renderer.textOf(el, t) { DeviceSnapshot() }, 2f)
             val detail = blk?.let { bl ->
                 val line = bl.lines[0]
                 val ink = Renderer.inkOf(bl.paint, line, 0f)
@@ -78,17 +79,42 @@ class RendererTest {
 
     private val layout = LayoutStyle(padding = 0f, bgColor = 0, scaleMode = ScaleMode.SHRINK)
 
+    private fun w(vararg s: ElementStyle) = WidgetStyle(sections = s.toList(), layout = layout, v = 2)
+
+    @Test
+    fun oldLayoutsDrawTheSameAfterTheUpgrade() {
+        // positions of the clock and the date, as 1.0.6 placed them, for each old arrangement
+        for (stack in Stack.values()) {
+            val old = StyleJson.decode("""{"layout":{"stack":"$stack","padding":0,"gap":10}}""")!!
+            val a = Renderer.arrange(c, old, times[0], 2f)!!
+            val clock = a.order.indexOfFirst { it.s.name == "Clock" }
+            val date = a.order.indexOfFirst { it.s.name == "Date" }
+            val cp = a.pos[clock]; val dp = a.pos[date]
+            val cb = a.order[clock]; val db = a.order[date]
+            when (stack) {
+                Stack.CLOCK_ABOVE -> assertTrue("$stack", dp.y >= cp.y + cb.inkH + 19.9f)
+                Stack.DATE_ABOVE -> assertTrue("$stack", cp.y >= dp.y + db.inkH + 19.9f)
+                Stack.CLOCK_LEFT -> assertTrue("$stack", dp.x >= cp.x + cb.inkW + 19.9f)
+                Stack.DATE_LEFT -> assertTrue("$stack", cp.x >= dp.x + db.inkW + 19.9f)
+                Stack.OVERLAP -> assertTrue(
+                    "$stack",
+                    abs((dp.x + db.inkW / 2) - (cp.x + cb.inkW / 2)) < 1f && abs((dp.y + db.inkH / 2) - (cp.y + cb.inkH / 2)) < 1f,
+                )
+            }
+        }
+    }
+
     @Test
     fun wideLetterSpacingIsNeverCutOff() {
         for (ls in listOf(0f, 0.3f, 0.6f, 1f, -0.2f)) {
             for (font in listOf("sys:sans-serif", "sys:serif", "sys:monospace")) {
                 check(
                     "clock $font spacing $ls",
-                    WidgetStyle(clock = DefaultClock.copy(letterSpacing = ls, font = font), date = DefaultDate.copy(visible = false), layout = layout),
+                    w(ClockSection.copy(letterSpacing = ls, font = font)),
                 )
                 check(
                     "date $font spacing $ls",
-                    WidgetStyle(clock = DefaultClock.copy(visible = false), date = DefaultDate.copy(letterSpacing = ls, font = font, size = 28f), layout = layout),
+                    w(DateSection.copy(letterSpacing = ls, font = font, size = 28f)),
                 )
             }
         }
@@ -97,23 +123,32 @@ class RendererTest {
 
     @Test
     fun slantBoldOutlineAndShadowAreNeverCutOff() {
-        val clock = DefaultClock.copy(
+        val clock = ClockSection.copy(
             letterSpacing = 0.8f, slant = 0.6f, italic = true, weight = 900, fakeBold = true,
             strokeWidth = 4f, strokeColor = Color.RED, shadowColor = Color.BLACK, shadowRadius = 6f, shadowDx = 5f, shadowDy = -4f,
         )
-        check("styled clock", WidgetStyle(clock = clock, date = DefaultDate.copy(letterSpacing = 0.8f, slant = -0.6f), layout = layout))
+        check("styled clock", w(clock, DateSection.copy(letterSpacing = 0.8f, slant = -0.6f)))
         check(
             "side by side",
-            WidgetStyle(clock = clock, date = DefaultDate.copy(letterSpacing = 1f), layout = layout.copy(stack = Stack.CLOCK_LEFT)),
+            w(clock, DateSection.copy(letterSpacing = 1f, placement = Placement.NEXT_TO)),
             w = 900, h = 200,
         )
-        check("two lines", WidgetStyle(clock = clock.copy(format = "HH\\nmm", align = Align.END), date = DefaultDate.copy(visible = false), layout = layout))
+        check("two lines", w(clock.copy(text = "{time:HH}\\n{time:mm}", align = Align.END)))
+        check(
+            "many sections",
+            w(
+                clock, DateSection.copy(placement = Placement.NEXT_TO, letterSpacing = 0.5f),
+                DateSection.copy(text = "Battery {battery}% {network}", align = Align.START),
+                DateSection.copy(text = "{uptime}", placement = Placement.NEXT_TO, slant = 0.5f),
+                ClockSection.copy(text = "{time:ss}", size = 30f, placement = Placement.ON_TOP, align = Align.END),
+            ),
+        )
         report()
     }
 
     @Test
     fun keepMySizesReportsWhenItDoesNotFit() {
-        val big = WidgetStyle(clock = DefaultClock.copy(letterSpacing = 1f), date = DefaultDate, layout = layout.copy(scaleMode = ScaleMode.FIXED))
+        val big = WidgetStyle(sections = listOf(ClockSection.copy(letterSpacing = 1f), DateSection), layout = layout.copy(scaleMode = ScaleMode.FIXED), v = 2)
         assertFalse(Renderer.fits(c, big, times[0], 300, 120, 2f))
         assertTrue(Renderer.fits(c, big, times[0], 4000, 1200, 2f))
         assertTrue(Renderer.fits(c, big.copy(layout = layout), times[0], 300, 120, 2f))

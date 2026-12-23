@@ -48,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -82,6 +83,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.ZonedDateTime
 import kotlin.concurrent.thread
+import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.runtime.key
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -108,12 +113,14 @@ class EditorActivity : ComponentActivity() {
     }
 }
 
-private val clockPresets = listOf("HH:mm", "H:mm", "h:mm", "h:mm a", "HH\nmm", "HH.mm", "HH mm", "hh:mm")
-private val datePresets = listOf(
-    "EEEE, d MMMM", "EEE d MMM", "d MMMM yyyy", "dd.MM.yyyy", "EEEE", "LLLL", "d", "EEE\nd", "EEEE d LLLL",
+private val textPresets = listOf(
+    "{time:HH:mm}", "{time:h:mm a}", "{time:HH}\n{time:mm}", "{date:EEEE, d MMMM}", "{date:EEE d MMM}",
+    "{date:dd.MM.yyyy}", "{date:EEEE}", "Week {date:w}", "{battery}%", "{battery}% {charging}",
+    "Alarm {alarm:EEE HH:mm}", "{network}", "{storage-free} free",
 )
 
-private const val FORMAT_HELP = """HH  hour 00–23      H  hour 0–23
+private const val FORMAT_HELP = """Codes for {time:…}, {date:…} and {alarm:…}
+HH  hour 00–23      H  hour 0–23
 hh  hour 01–12      h  hour 1–12
 mm  minutes         a  AM / PM
 EEEE  Wednesday     EEE  Wed     EEEEE  W
@@ -122,9 +129,8 @@ MMMM  December (inside a date, e.g. Polish "grudnia")
 LLLL  December (on its own, e.g. Polish "grudzień")
 MMM  Dec    MM  12    yyyy  2026    yy  26
 w  week of the year    Q  quarter
-'text'  your own words, in single quotes
-''  a single quote
-New line (or \n) puts the rest on its own line.
+Words outside the braces show as they are.
+{{ and }} show a brace. A new line (or \n) starts a new line.
 Seconds work but the widget redraws once a minute."""
 
 @Composable
@@ -151,14 +157,21 @@ fun EditorScreen(id: Int, initial: WidgetStyle, onDone: () -> Unit) {
         }
     }
 
+    val snapNow by produceState(0L) {
+        while (true) {
+            delay(15_000L)
+            value = System.currentTimeMillis()
+        }
+    }
     val now by produceState(ZonedDateTime.now()) {
         while (true) {
             delay(60_000L - System.currentTimeMillis() % 60_000L + 100L)
             value = ZonedDateTime.now()
         }
     }
+    val snap = remember(snapNow) { Renderer.snapshotFor(app) }
     var fits by remember { mutableStateOf(true) }
-    val preview by produceState<Bitmap?>(null, style, now, fontsVersion) {
+    val preview by produceState<Bitmap?>(null, style, now, fontsVersion, snapNow) {
         val w = (size.first * density).roundToInt()
         val h = (size.second * density).roundToInt()
         value = withContext(Dispatchers.Default) {
@@ -174,8 +187,7 @@ fun EditorScreen(id: Int, initial: WidgetStyle, onDone: () -> Unit) {
             val result = withContext(Dispatchers.IO) { runCatching { Fonts.import(app, uri) } }
             result.onSuccess { ref ->
                 fontsVersion++
-                style = if (importFor == 0) style.copy(clock = style.clock.withFont(ref))
-                else style.copy(date = style.date.withFont(ref))
+                style = style.copy(sections = style.sections.mapIndexed { i, x -> if (i == importFor) x.withFont(ref) else x })
                 Toast.makeText(ctx, "Font added: ${Fonts.label(app, ref)}", Toast.LENGTH_SHORT).show()
             }.onFailure { Toast.makeText(ctx, it.message ?: "Couldn't add that font", Toast.LENGTH_LONG).show() }
         }
@@ -226,21 +238,51 @@ fun EditorScreen(id: Int, initial: WidgetStyle, onDone: () -> Unit) {
                     TextButton(onClick = { style = style.copy(layout = style.layout.copy(scaleMode = ScaleMode.SHRINK)) }) { Text("Shrink to fit") }
                 }
             }
-            TabRow(selectedTabIndex = tab) {
-                listOf("Clock", "Date", "Layout").forEachIndexed { i, t ->
-                    Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) })
+            val sections = style.sections
+            val layoutTab = sections.size
+            val shown = tab.coerceIn(0, layoutTab)
+            fun setSections(list: List<ElementStyle>) { style = style.copy(sections = list) }
+            ScrollableTabRow(selectedTabIndex = shown, edgePadding = 8.dp) {
+                sections.forEachIndexed { i, sec ->
+                    Tab(selected = shown == i, onClick = { tab = i }, text = { Text(sectionTitle(sec, i), maxLines = 1) })
                 }
+                Tab(selected = shown == layoutTab, onClick = { tab = layoutTab }, text = { Text("Layout") })
+                Tab(selected = false, enabled = sections.size < MAX_SECTIONS, onClick = {
+                    setSections(sections + newSection(sections.lastOrNull()))
+                    tab = sections.size
+                }, text = { Text("+ Add") })
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                 Spacer(Modifier.height(6.dp))
-                when (tab) {
-                    0 -> ElementEditor(style.clock, true, fontsVersion, now,
-                        onChange = { style = style.copy(clock = it) },
-                        onImport = { importFor = 0; importer.launch(arrayOf("*/*")) })
-                    1 -> ElementEditor(style.date, false, fontsVersion, now,
-                        onChange = { style = style.copy(date = it) },
-                        onImport = { importFor = 1; importer.launch(arrayOf("*/*")) })
-                    else -> LayoutEditor(style.layout) { style = style.copy(layout = it) }
+                if (shown < layoutTab) {
+                    val i = shown
+                    key(i, sections.size) {
+                        ElementEditor(sections[i], i, sections.size, fontsVersion, now, snap,
+                            onChange = { e -> setSections(style.sections.mapIndexed { k, x -> if (k == i) e else x }) },
+                            onImport = { importFor = i; importer.launch(arrayOf("*/*")) },
+                            onMove = { d ->
+                                val j = i + d
+                                if (j in sections.indices) {
+                                    val list = sections.toMutableList()
+                                    list[i] = sections[j]; list[j] = sections[i]
+                                    setSections(list); tab = j
+                                }
+                            },
+                            onDuplicate = {
+                                if (sections.size < MAX_SECTIONS) {
+                                    val list = sections.toMutableList()
+                                    list.add(i + 1, sections[i].copy(name = "", placement = Placement.NEW_ROW))
+                                    setSections(list); tab = i + 1
+                                }
+                            },
+                            onDelete = {
+                                setSections(sections.filterIndexed { k, _ -> k != i })
+                                tab = (i - 1).coerceAtLeast(0)
+                            },
+                        )
+                    }
+                } else {
+                    LayoutEditor(style.layout) { style = style.copy(layout = it) }
                 }
                 Spacer(Modifier.height(40.dp))
             }
@@ -281,39 +323,99 @@ private fun PreviewArea(bmp: Bitmap?, size: Pair<Float, Float>, bg: Int, onBg: (
 @Composable
 fun ElementEditor(
     s: ElementStyle,
-    isClock: Boolean,
+    index: Int,
+    count: Int,
     fontsVersion: Int,
     now: ZonedDateTime,
+    snap: () -> DeviceSnapshot,
     onChange: (ElementStyle) -> Unit,
     onImport: () -> Unit,
+    onMove: (Int) -> Unit,
+    onDuplicate: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val info = remember(s.font, s.ttcIndex, fontsVersion) { Fonts.info(ctx, s.font, s.ttcIndex) }
     var picking by remember { mutableStateOf(false) }
     var showHelp by remember { mutableStateOf(false) }
-    val what = if (isClock) "clock" else "date"
+    var showVars by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    Section("Section", initiallyOpen = true) {
+        OutlinedTextField(
+            value = s.name,
+            onValueChange = { onChange(s.copy(name = it)) },
+            label = { Text("Name (only for you)") },
+            placeholder = { Text("Section ${index + 1}") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (index == 0) {
+            Hint("The first section always starts the first row.")
+        } else {
+            Choice(
+                "Place it",
+                listOf(Placement.NEW_ROW to "On a new row", Placement.NEXT_TO to "Next to the previous", Placement.ON_TOP to "On top of the previous"),
+                s.placement,
+            ) { onChange(s.copy(placement = it)) }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedButton(onClick = { onMove(-1) }, enabled = index > 0) { Text("Move earlier") }
+            OutlinedButton(onClick = { onMove(1) }, enabled = index < count - 1) { Text("Move later") }
+            OutlinedButton(onClick = onDuplicate, enabled = count < MAX_SECTIONS) { Text("Duplicate") }
+            OutlinedButton(onClick = { confirmDelete = true }, enabled = count > 1) { Text("Delete") }
+        }
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete ${sectionTitle(s, index)}?") },
+            text = { Text("Its text and style go away. Copy style in the menu first if you might want it back.") },
+            confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+        )
+    }
 
     Section("Text", initiallyOpen = true) {
-        SwitchRow("Show the $what", s.visible) { onChange(s.copy(visible = it)) }
-        val err = remember(s.format) { Formats.error(s.format) }
+        SwitchRow("Show this section", s.visible) { onChange(s.copy(visible = it)) }
+        var field by remember { mutableStateOf(TextFieldValue(s.text, TextRange(s.text.length))) }
+        LaunchedEffect(s.text) {
+            if (s.text != field.text) field = TextFieldValue(s.text, TextRange(s.text.length))
+        }
+        fun insert(token: String) {
+            val sel = field.selection
+            val t = field.text.replaceRange(sel.min, sel.max, token)
+            field = TextFieldValue(t, TextRange(sel.min + token.length))
+            onChange(s.copy(text = t))
+        }
+        val err = remember(s.text) { Template.error(s.text) }
+        val shows = Template.render(s.text, s.locale, s.textCase, now, snap)
         OutlinedTextField(
-            value = s.format,
-            onValueChange = { onChange(s.copy(format = it)) },
-            label = { Text("Format") },
+            value = field,
+            onValueChange = { field = it; if (it.text != s.text) onChange(s.copy(text = it.text)) },
+            label = { Text("Text") },
             isError = err != null,
             supportingText = {
-                Text(err ?: ("Shows: " + Formats.format(s.format, s.locale, s.textCase, now).replace("\n", " ↵ ")))
+                Text(
+                    err ?: when {
+                        shows == null -> "Hidden right now: its variables are all empty"
+                        shows.isEmpty() -> "Type words, add variables, or both"
+                        else -> "Shows: " + shows.replace("\n", " ↵ ")
+                    },
+                )
             },
             textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
             modifier = Modifier.fillMaxWidth(),
-            maxLines = 4,
+            maxLines = 5,
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            (if (isClock) clockPresets else datePresets).forEach { p ->
-                SuggestionChip(onClick = { onChange(s.copy(format = p)) }, label = { Text(p.replace("\n", "↵")) })
+            textPresets.forEach { p ->
+                SuggestionChip(onClick = { onChange(s.copy(text = p)) }, label = { Text(p.replace("\n", "↵")) })
             }
         }
-        TextButton(onClick = { showHelp = !showHelp }) { Text(if (showHelp) "Hide format codes" else "Format codes") }
+        TextButton(onClick = { showVars = !showVars }) { Text(if (showVars) "Hide variables" else "Insert a variable") }
+        if (showVars) VariableList(s.locale, now, snap) { insert(it) }
+        TextButton(onClick = { showHelp = !showHelp }) { Text(if (showHelp) "Hide format codes" else "Time and date format codes") }
         if (showHelp) {
             Text(FORMAT_HELP, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
         }
@@ -348,7 +450,7 @@ fun ElementEditor(
             ValueSlider("Face in this collection", s.ttcIndex.toFloat(), 0f..(faces - 1).toFloat(), steps = (faces - 2).coerceAtLeast(0), decimals = 0,
                 onChange = { onChange(s.copy(ttcIndex = it.roundToInt(), axes = emptyMap())) })
         }
-        ValueSlider("Size", s.size, 4f..240f, unit = " dp", decimals = 0, default = if (isClock) DefaultClock.size else DefaultDate.size,
+        ValueSlider("Size", s.size, 4f..240f, unit = " dp", decimals = 0,
             onChange = { onChange(s.copy(size = it)) })
         val wAxis = info?.axes?.firstOrNull { it.tag == "wght" && it.max > it.min }
         if (wAxis != null) {
@@ -524,20 +626,11 @@ private fun FontRow(ref: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 fun LayoutEditor(l: LayoutStyle, onChange: (LayoutStyle) -> Unit) {
     Section("Arrangement", initiallyOpen = true) {
-        Choice(
-            null,
-            listOf(
-                Stack.CLOCK_ABOVE to "Clock above date", Stack.DATE_ABOVE to "Date above clock",
-                Stack.CLOCK_LEFT to "Clock left of date", Stack.DATE_LEFT to "Date left of clock",
-                Stack.OVERLAP to "On top of each other",
-            ),
-            l.stack,
-        ) { onChange(l.copy(stack = it)) }
         ValueSlider("Gap", l.gap, -60f..120f, decimals = 0, unit = " dp", default = 6f, onChange = { onChange(l.copy(gap = it)) })
-        Choice("Side by side or on top: line up", listOf(Align.START to "Top", Align.CENTER to "Middle", Align.END to "Bottom"), l.crossAlign) {
+        Choice("Sections side by side or on top line up", listOf(Align.START to "Top", Align.CENTER to "Middle", Align.END to "Bottom"), l.crossAlign) {
             onChange(l.copy(crossAlign = it))
         }
-        Hint("When stacked, each one's own Line up setting (Clock and Date tabs, Position) decides left, center or right.")
+        Hint("Each section's tab says whether it starts a new row, sits next to the previous section, or sits on top of it. Each row lines up left, center or right by its first section's Line up setting (Position).")
     }
     Section("Size and place in the widget", initiallyOpen = true) {
         Choice(null, listOf(ScaleMode.FIXED to "Keep my sizes", ScaleMode.SHRINK to "Shrink to fit", ScaleMode.FILL to "Fill the widget"), l.scaleMode) {
@@ -606,4 +699,38 @@ private fun StretchControls(s: ElementStyle, info: FontInfo?, fontsVersion: Int,
                 "This font has one width only, so Stretch changes nothing, the same as in CSS. For other widths, use a variable font with a width axis, or import the family's condensed or expanded files too."
         },
     )
+}
+
+const val MAX_SECTIONS = 20
+
+fun sectionTitle(s: ElementStyle, i: Int): String = s.name.ifBlank { "Section ${i + 1}" }
+
+/** Every variable, grouped, with what it shows right now. Tap one to put it in the text. */
+@Composable
+private fun VariableList(localeTag: String, now: ZonedDateTime, snap: () -> DeviceSnapshot, onPick: (String) -> Unit) {
+    val loc = Formats.locale(localeTag)
+    Column(Modifier.fillMaxWidth()) {
+        Variables.all.groupBy { it.group }.forEach { (group, vars) ->
+            Text(group, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
+            vars.forEach { v ->
+                val current = Variables.value(v.name, v.defaultArg, now, loc, snap).orEmpty()
+                Row(
+                    Modifier.fillMaxWidth().clickable { onPick(v.example) }.padding(vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(v.example, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium)
+                        Text(v.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(
+                        current.ifEmpty { "empty now" }.replace("\n", " "),
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
+            }
+        }
+        Hint("Values refresh when the widget redraws, once a minute.")
+    }
 }

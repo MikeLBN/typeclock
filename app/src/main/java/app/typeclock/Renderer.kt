@@ -138,10 +138,12 @@ object Renderer {
     fun hasShadow(s: ElementStyle) =
         Color.alpha(s.shadowColor) > 0 && (s.shadowRadius > 0f || s.shadowDx != 0f || s.shadowDy != 0f)
 
-    fun measure(c: Context, s: ElementStyle, now: ZonedDateTime, density: Float): Block? {
-        if (!s.visible) return null
-        val text = Formats.format(s.format, s.locale, s.textCase, now)
-        if (text.isEmpty()) return null
+    /** The section's text right now, or null when it's hidden. */
+    fun textOf(s: ElementStyle, now: ZonedDateTime, snap: () -> DeviceSnapshot): String? =
+        if (!s.visible) null else Template.render(s.text, s.locale, s.textCase, now, snap)?.takeIf { it.isNotEmpty() }
+
+    fun measure(c: Context, s: ElementStyle, text: String?, density: Float): Block? {
+        if (text.isNullOrEmpty()) return null
         val p = paintFor(c, s, density)
         val lines = text.split('\n')
         val fm = p.fontMetrics
@@ -199,40 +201,61 @@ object Renderer {
     /** Where each block goes, before scaling. u is the box that everything, padding included, covers. */
     class Arranged(val order: List<Block>, val pos: List<PointF>, val u: RectF)
 
+    /** Reads the phone's values once, and only if a section uses a variable that needs them. */
+    fun snapshotFor(c: Context): () -> DeviceSnapshot {
+        var cached: DeviceSnapshot? = null
+        return { cached ?: DeviceInfo.snapshot(c).also { cached = it } }
+    }
+
+    /**
+     * Lays sections out in rows. A section either starts a new row, sits next to the previous one
+     * in the same row, or sits on top of the previous one. Rows stack top to bottom; each row lines
+     * up left, center or right by its first section's Line up setting, and sections in a row line
+     * up top, middle or bottom by the widget's setting.
+     */
     fun arrange(c: Context, style: WidgetStyle, now: ZonedDateTime, density: Float): Arranged? {
         val l = style.layout
-        val clock = measure(c, style.clock, now, density)
-        val date = measure(c, style.date, now, density)
-        val order = when (l.stack) {
-            Stack.DATE_ABOVE, Stack.DATE_LEFT -> listOfNotNull(date, clock)
-            else -> listOfNotNull(clock, date)
-        }
-        if (order.isEmpty()) return null
-
+        val snap = snapshotFor(c)
         val gap = l.gap * density
+        // rows of groups; a group is one section plus any drawn on top of it
+        val rows = ArrayList<ArrayList<ArrayList<Block>>>()
+        for (s in style.sections) {
+            val b = measure(c, s, textOf(s, now, snap), density) ?: continue
+            when {
+                rows.isEmpty() || s.placement == Placement.NEW_ROW -> rows += arrayListOf(arrayListOf(b))
+                s.placement == Placement.NEXT_TO -> rows.last() += arrayListOf(b)
+                else -> rows.last().last() += b
+            }
+        }
+        if (rows.isEmpty()) return null
+        val order = ArrayList<Block>()
         val pos = ArrayList<PointF>()
-        when (l.stack) {
-            Stack.CLOCK_ABOVE, Stack.DATE_ABOVE -> {
-                val cw = order.maxOf { it.inkW }
-                var y = 0f
-                for (b in order) {
-                    pos += PointF(alignIn(b.s.align, cw, b.inkW), y)
-                    y += b.inkH + gap
+        class RowBox(val start: Int, val w: Float, val h: Float, val align: Align)
+        val boxes = ArrayList<RowBox>()
+        var y = 0f
+        for (row in rows) {
+            val start = order.size
+            val rowH = row.maxOf { g -> g.maxOf { it.inkH } }
+            var x = 0f
+            for ((gi, g) in row.withIndex()) {
+                if (gi > 0) x += gap
+                val gw = g.maxOf { it.inkW }
+                val gh = g.maxOf { it.inkH }
+                val gy = alignIn(l.crossAlign, rowH, gh)
+                for (b in g) {
+                    order += b
+                    pos += PointF(x + alignIn(b.s.align, gw, b.inkW), y + gy + alignIn(l.crossAlign, gh, b.inkH))
                 }
+                x += gw
             }
-            Stack.CLOCK_LEFT, Stack.DATE_LEFT -> {
-                val ch = order.maxOf { it.inkH }
-                var x = 0f
-                for (b in order) {
-                    pos += PointF(x, alignIn(l.crossAlign, ch, b.inkH))
-                    x += b.inkW + gap
-                }
-            }
-            Stack.OVERLAP -> {
-                val cw = order.maxOf { it.inkW }
-                val ch = order.maxOf { it.inkH }
-                for (b in order) pos += PointF(alignIn(b.s.align, cw, b.inkW), alignIn(l.crossAlign, ch, b.inkH))
-            }
+            boxes += RowBox(start, x, rowH, row.first().first().s.align)
+            y += rowH + gap
+        }
+        val contentW = boxes.maxOf { it.w }
+        for ((ri, r) in boxes.withIndex()) {
+            val end = if (ri + 1 < boxes.size) boxes[ri + 1].start else order.size
+            val dx = alignIn(r.align, contentW, r.w)
+            for (k in r.start until end) pos[k].offset(dx, 0f)
         }
         val u = RectF()
         order.forEachIndexed { i, b ->
@@ -344,7 +367,10 @@ object Renderer {
     }
 
     /** What a screen reader says for the widget. */
-    fun description(style: WidgetStyle, now: ZonedDateTime): String = listOf(style.clock, style.date)
-        .filter { it.visible }
-        .joinToString(", ") { Formats.format(it.format, it.locale, TextCase.AS_IS, now).replace('\n', ' ') }
+    fun description(c: Context, style: WidgetStyle, now: ZonedDateTime): String {
+        val snap = snapshotFor(c)
+        return style.sections.mapNotNull { s ->
+            if (!s.visible) null else Template.render(s.text, s.locale, TextCase.AS_IS, now, snap)?.replace('\n', ' ')
+        }.joinToString(", ")
+    }
 }
