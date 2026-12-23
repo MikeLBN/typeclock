@@ -157,8 +157,8 @@ class RendererTest {
     @Test
     fun ownGapsAndBackgrounds() {
         val a = DateSection.copy(name = "a", text = "Top")
-        val b = DateSection.copy(name = "b", text = "Middle", gapBefore = 30f)
-        val c2 = DateSection.copy(name = "c", text = "Right", placement = Placement.NEXT_TO, gapBefore = 15f)
+        val b = DateSection.copy(name = "b", text = "Same", gapBefore = 30f)
+        val c2 = DateSection.copy(name = "c", text = "Same", placement = Placement.NEXT_TO, gapBefore = 15f)
         val st = w(a, b, c2)
         val r = Renderer.arrange(c, st, times[0], 2f)!!
         val pa = r.pos[0]; val pb = r.pos[1]; val pc = r.pos[2]
