@@ -100,6 +100,19 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class EditorActivity : ComponentActivity() {
+    private var widgetId = AppWidgetManager.INVALID_APPWIDGET_ID
+    private var latest: WidgetStyle? = null
+
+    // Saves what's on screen when the editor leaves the foreground, so nothing waits on a timer.
+    override fun onPause() {
+        super.onPause()
+        val s = latest ?: return
+        if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+            Store.save(applicationContext, widgetId, s)
+            WidgetUpdater.update(applicationContext, widgetId)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -111,14 +124,17 @@ class EditorActivity : ComponentActivity() {
         }
         // the widget is always kept: going back simply keeps what was set so far
         setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
+        widgetId = id
         val initial = WidgetUpdater.styleFor(this, id)
         val app = applicationContext
         thread {
-            if (Store.load(app, id) == null) Store.save(app, id, initial)
+            // only a brand-new widget gets its starting style saved; anything already saved,
+            // even something this version can't read, is left alone until the person changes it
+            if (!Store.has(app, id)) Store.save(app, id, initial)
             WidgetUpdater.update(app, id)
             Ticker.schedule(app)
         }
-        setContent { AppTheme { EditorScreen(id, initial, onDone = { finish() }) } }
+        setContent { AppTheme { EditorScreen(id, initial, onStyle = { latest = it }, onDone = { finish() }) } }
     }
 }
 
@@ -143,7 +159,7 @@ Words outside the braces show as they are.
 Seconds work but the widget redraws once a minute."""
 
 @Composable
-fun EditorScreen(id: Int, initial: WidgetStyle, onDone: () -> Unit) {
+fun EditorScreen(id: Int, initial: WidgetStyle, onStyle: (WidgetStyle) -> Unit, onDone: () -> Unit) {
     val ctx = LocalContext.current
     val app = ctx.applicationContext
     val scope = rememberCoroutineScope()
@@ -158,7 +174,10 @@ fun EditorScreen(id: Int, initial: WidgetStyle, onDone: () -> Unit) {
     val density = LocalDensity.current.density
 
     // save and redraw the real widget shortly after each change
+    var history by remember { mutableStateOf(false) }
     LaunchedEffect(style) {
+        if (style === initial) return@LaunchedEffect   // opening the editor changes nothing
+        onStyle(style)
         delay(300)
         withContext(Dispatchers.IO) {
             Store.save(app, id, style)
@@ -206,6 +225,10 @@ fun EditorScreen(id: Int, initial: WidgetStyle, onDone: () -> Unit) {
         }
     }
 
+    if (history) {
+        HistoryDialog(id, onDismiss = { history = false }) { style = it; history = false }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -228,6 +251,10 @@ fun EditorScreen(id: Int, initial: WidgetStyle, onDone: () -> Unit) {
                             val pasted = text?.let { StyleJson.decode(it) }
                             if (pasted != null) style = pasted
                             else Toast.makeText(ctx, "The clipboard doesn't hold a Typeclock style", Toast.LENGTH_SHORT).show()
+                        })
+                        DropdownMenuItem(text = { Text("Earlier versions") }, onClick = {
+                            menu = false
+                            history = true
                         })
                         DropdownMenuItem(text = { Text("Reset to default") }, onClick = {
                             menu = false
@@ -851,5 +878,31 @@ private fun SymbolPicker(font: String, ttc: Int, fontsVersion: Int, onPick: (Int
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+    )
+}
+
+/** Styles this widget had before, one a minute at most, to bring one back. */
+@Composable
+private fun HistoryDialog(id: Int, onDismiss: () -> Unit, onPick: (WidgetStyle) -> Unit) {
+    val app = LocalContext.current.applicationContext
+    val list = remember { Store.history(app, id).mapNotNull { (t, text) -> StyleJson.decode(text)?.let { t to it } } }
+    val fmt = remember { java.time.format.DateTimeFormatter.ofPattern("EEE d MMM, HH:mm") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Earlier versions") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (list.isEmpty()) Text("No earlier versions yet. From now on, the style a widget had before each round of changes is kept here.")
+                list.forEach { (t, st) ->
+                    val whenText = fmt.format(java.time.Instant.ofEpochMilli(t).atZone(java.time.ZoneId.systemDefault()))
+                    val what = st.sections.joinToString(" · ") { sectionTitle(it, st.sections.indexOf(it)) }
+                    Column(Modifier.fillMaxWidth().clickable { onPick(st) }.padding(vertical = 8.dp)) {
+                        Text("Before $whenText", style = MaterialTheme.typography.bodyMedium)
+                        Text(what, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
     )
 }

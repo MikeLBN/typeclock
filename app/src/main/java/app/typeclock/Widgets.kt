@@ -63,12 +63,35 @@ object Store {
 
     fun load(c: Context, id: Int): WidgetStyle? = prefs(c).getString("style_$id", null)?.let { StyleJson.decode(it) }
 
+    /** True when something is saved for the widget, even if it can't be read. */
+    fun has(c: Context, id: Int): Boolean = prefs(c).contains("style_$id")
+
+    /**
+     * Saves the style and writes it to disk before returning, so closing or updating the app right
+     * after a change can't lose it. The style it replaces goes into the widget's history, at most
+     * one entry a minute, so earlier versions can be brought back.
+     */
+    @Synchronized
     fun save(c: Context, id: Int, s: WidgetStyle) {
-        prefs(c).edit().putString("style_$id", StyleJson.encode(s)).apply()
+        val p = prefs(c)
+        val text = StyleJson.encode(s)
+        val old = p.getString("style_$id", null)
+        if (old == text) return
+        val e = p.edit().putString("style_$id", text)
+        if (old != null) {
+            val now = System.currentTimeMillis()
+            val hist = history(c, id)
+            if (hist.isEmpty() || now - hist.first().first > 60_000L) {
+                e.putString("hist_$id", History.encode((listOf(now to old) + hist).take(30)))
+            }
+        }
+        e.commit()
     }
 
+    fun history(c: Context, id: Int): List<Pair<Long, String>> = History.decode(prefs(c).getString("hist_$id", null))
+
     fun delete(c: Context, id: Int) {
-        prefs(c).edit().remove("style_$id").remove("size_$id").apply()
+        prefs(c).edit().remove("style_$id").remove("size_$id").remove("hist_$id").apply()
     }
 
     fun size(c: Context, id: Int): Pair<Float, Float>? {

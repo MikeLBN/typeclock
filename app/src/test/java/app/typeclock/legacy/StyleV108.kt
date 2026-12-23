@@ -1,0 +1,127 @@
+package app.typeclock.legacy.v108
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+@Serializable enum class Align { START, CENTER, END }
+@Serializable enum class TextCase { AS_IS, UPPER, LOWER, TITLE }
+@Serializable enum class Stack { CLOCK_ABOVE, DATE_ABOVE, CLOCK_LEFT, DATE_LEFT, OVERLAP }
+@Serializable enum class ScaleMode { FIXED, SHRINK, FILL }
+@Serializable enum class TapAction { NONE, ALARMS, CALENDAR, EDIT }
+@Serializable enum class FillMode { SOLID, GRADIENT }
+
+/** Where a section goes relative to the section before it. */
+@Serializable enum class Placement { NEW_ROW, NEXT_TO, ON_TOP }
+
+/**
+ * One section of a widget: its text (literal words plus {variables}) and how it looks.
+ * Sizes are in dp. `format` is only read when moving a widget saved before sections existed.
+ */
+@Serializable
+data class ElementStyle(
+    val visible: Boolean = true,
+    val format: String = "HH:mm",
+    val text: String = "",
+    val name: String = "",
+    val placement: Placement = Placement.NEW_ROW,
+    val locale: String = "",              // BCP-47 tag, "" = phone language
+    val textCase: TextCase = TextCase.AS_IS,
+    val font: String = "sys:sans-serif",  // "sys:<family>" or "file:<imported file name>"
+    val ttcIndex: Int = 0,
+    val size: Float = 64f,
+    val weight: Int = 400,
+    val italic: Boolean = false,
+    val axes: Map<String, Float> = emptyMap(),
+    val features: Map<String, Int> = emptyMap(),
+    val extraFeatures: String = "",
+    val letterSpacing: Float = 0f,        // em
+    val lineHeight: Float = 1f,           // multiple of the font's line spacing
+    val stretch: Float? = null,           // CSS font-stretch in %; null = the picked face's own width
+    val slant: Float = 0f,                // positive leans right
+    val fakeBold: Boolean = false,
+    val tightBounds: Boolean = true,
+    val fillEnabled: Boolean = true,
+    val fillMode: FillMode = FillMode.SOLID,
+    val color: Int = 0xFFFFFFFF.toInt(),
+    val color2: Int = 0xFF7FD3FF.toInt(),
+    val gradientAngle: Float = 90f,
+    val opacity: Float = 1f,
+    val strokeWidth: Float = 0f,
+    val strokeColor: Int = 0xFF000000.toInt(),
+    val shadowRadius: Float = 0f,
+    val shadowDx: Float = 0f,
+    val shadowDy: Float = 0f,
+    val shadowColor: Int = 0x99000000.toInt(),
+    val align: Align = Align.CENTER,
+    val offsetX: Float = 0f,
+    val offsetY: Float = 0f,
+)
+
+@Serializable
+data class LayoutStyle(
+    val stack: Stack = Stack.CLOCK_ABOVE,  // only for widgets saved before sections existed
+    val gap: Float = 6f,
+    val crossAlign: Align = Align.CENTER,
+    val scaleMode: ScaleMode = ScaleMode.SHRINK,
+    val hAlign: Align = Align.CENTER,
+    val vAlign: Align = Align.CENTER,
+    val padding: Float = 8f,
+    val bgColor: Int = 0,
+    val bgRadius: Float = 24f,
+    val tapAction: TapAction = TapAction.ALARMS,
+)
+
+// The clock and date of widgets saved before sections existed. Keep these exactly as they were:
+// saved styles leave out values equal to these, so changing them would change old widgets.
+val DefaultClock = ElementStyle(format = "HH:mm", size = 72f, weight = 300)
+val DefaultDate = ElementStyle(format = "EEEE, d MMMM", size = 18f, weight = 400, letterSpacing = 0.02f)
+
+val ClockSection = DefaultClock.copy(name = "Clock", text = "{time:HH:mm}")
+val DateSection = DefaultDate.copy(name = "Date", text = "{date:EEEE, d MMMM}")
+
+/** A new section looks like the one before it, with its own text and on a row of its own. */
+fun newSection(after: ElementStyle?): ElementStyle =
+    (after ?: DateSection).copy(
+        visible = true, name = "", text = "{battery}%", placement = Placement.NEW_ROW,
+        size = 18f, offsetX = 0f, offsetY = 0f,
+    )
+
+@Serializable
+data class WidgetStyle(
+    val sections: List<ElementStyle> = emptyList(),
+    val layout: LayoutStyle = LayoutStyle(),
+    val v: Int = 1,
+    // Before sections: a fixed clock and date. Only read to move old widgets over.
+    val clock: ElementStyle = DefaultClock,
+    val date: ElementStyle = DefaultDate,
+) {
+    /** Turns a widget saved before sections into the same-looking sections; leaves new ones alone. */
+    fun upgraded(): WidgetStyle {
+        if (v >= 2) return this
+        val c = clock.copy(name = "Clock", text = "{time:" + clock.format + "}")
+        val d = date.copy(name = "Date", text = "{date:" + date.format + "}")
+        val dateFirst = layout.stack == Stack.DATE_ABOVE || layout.stack == Stack.DATE_LEFT
+        val second = when (layout.stack) {
+            Stack.CLOCK_ABOVE, Stack.DATE_ABOVE -> Placement.NEW_ROW
+            Stack.CLOCK_LEFT, Stack.DATE_LEFT -> Placement.NEXT_TO
+            Stack.OVERLAP -> Placement.ON_TOP
+        }
+        val list = if (dateFirst) listOf(d, c.copy(placement = second)) else listOf(c, d.copy(placement = second))
+        return WidgetStyle(sections = list, layout = layout.copy(stack = Stack.CLOCK_ABOVE), v = 2)
+    }
+}
+
+enum class Kind(val title: String) { CLOCK_DATE("Clock + date"), CLOCK("Clock"), DATE("Date") }
+
+fun defaultStyle(kind: Kind): WidgetStyle = when (kind) {
+    Kind.CLOCK_DATE -> WidgetStyle(sections = listOf(ClockSection, DateSection), v = 2)
+    Kind.CLOCK -> WidgetStyle(sections = listOf(ClockSection), v = 2)
+    Kind.DATE -> WidgetStyle(sections = listOf(DateSection.copy(size = 28f)), v = 2)
+}
+
+object StyleJson {
+    private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true; isLenient = true }
+    fun encode(s: WidgetStyle): String = json.encodeToString(WidgetStyle.serializer(), s)
+    fun decode(text: String): WidgetStyle? =
+        runCatching { json.decodeFromString(WidgetStyle.serializer(), text.trim()).upgraded() }.getOrNull()
+}

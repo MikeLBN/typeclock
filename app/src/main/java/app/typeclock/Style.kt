@@ -1,7 +1,18 @@
 package app.typeclock
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
+import kotlinx.serialization.json.put
 
 @Serializable enum class Align { START, CENTER, END }
 @Serializable enum class TextCase { AS_IS, UPPER, LOWER, TITLE }
@@ -128,6 +139,47 @@ fun defaultStyle(kind: Kind): WidgetStyle = when (kind) {
 object StyleJson {
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true; isLenient = true }
     fun encode(s: WidgetStyle): String = json.encodeToString(WidgetStyle.serializer(), s)
-    fun decode(text: String): WidgetStyle? =
-        runCatching { json.decodeFromString(WidgetStyle.serializer(), text.trim()).upgraded() }.getOrNull()
+    /**
+     * Reads a saved style. A value that can't be read (a wrong type, junk) is dropped on its own,
+     * so one bad value never throws away the rest. null only when the text isn't a style at all.
+     */
+    fun decode(text: String): WidgetStyle? {
+        val root = runCatching { json.parseToJsonElement(text.trim()) }.getOrNull() as? JsonObject ?: return null
+        runCatching { return json.decodeFromJsonElement(WidgetStyle.serializer(), root).upgraded() }
+        val fixed = LinkedHashMap<String, JsonElement>()
+        for ((k, v) in root) when (k) {
+            "sections" -> (v as? JsonArray)?.let { arr ->
+                fixed[k] = JsonArray(arr.mapNotNull { e -> (e as? JsonObject)?.let { clean(it, ElementStyle.serializer()) } })
+            }
+            "clock", "date" -> (v as? JsonObject)?.let { fixed[k] = clean(it, ElementStyle.serializer()) }
+            "layout" -> (v as? JsonObject)?.let { fixed[k] = clean(it, LayoutStyle.serializer()) }
+            else -> fixed[k] = v
+        }
+        val obj = clean(JsonObject(fixed), WidgetStyle.serializer())
+        return runCatching { json.decodeFromJsonElement(WidgetStyle.serializer(), obj).upgraded() }.getOrNull()
+    }
+
+    private fun <T> reads(o: JsonObject, ser: KSerializer<T>) = runCatching { json.decodeFromJsonElement(ser, o) }.isSuccess
+
+    /** Keeps each key that can be read on its own; every field has a default, so the rest fill in. */
+    private fun <T> clean(o: JsonObject, ser: KSerializer<T>): JsonObject =
+        if (reads(o, ser)) o else JsonObject(o.filter { (k, v) -> reads(JsonObject(mapOf(k to v)), ser) })
+}
+
+/** Earlier saved versions of a widget's style, newest first: (time saved, style text). */
+object History {
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    fun encode(list: List<Pair<Long, String>>): String = buildJsonArray {
+        list.forEach { (t, s) -> add(buildJsonObject { put("t", t); put("s", s) }) }
+    }.toString()
+
+    fun decode(text: String?): List<Pair<Long, String>> = runCatching {
+        (json.parseToJsonElement(text ?: return emptyList()) as JsonArray).mapNotNull { e ->
+            val o = e.jsonObject
+            val t = o["t"]?.jsonPrimitive?.long ?: return@mapNotNull null
+            val s = (o["s"] as? JsonPrimitive)?.content ?: return@mapNotNull null
+            t to s
+        }
+    }.getOrDefault(emptyList())
 }
