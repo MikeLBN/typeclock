@@ -133,6 +133,96 @@ object FontInspector {
         }
     }
 
+    /** Every character the font has a glyph for (from its cmap), or null if it can't be read. */
+    fun codepoints(file: File, index: Int = 0): IntArray? = try {
+        RandomAccessFile(file, "r").use { raf ->
+            val b = raf.channel.map(FileChannel.MapMode.READ_ONLY, 0, raf.length())
+            b.order(ByteOrder.BIG_ENDIAN)
+            var base = 0
+            if (b.getInt(0) == TTCF) {
+                val faces = b.getInt(8)
+                if (faces < 1 || faces > 10000) return@use null
+                base = b.getInt(12 + 4 * index.coerceIn(0, faces - 1))
+            }
+            val numTables = u16(b, base + 4)
+            var cmap = -1
+            for (t in 0 until numTables) {
+                val r = base + 12 + 16 * t
+                if (tag(b, r) == "cmap") cmap = b.getInt(r + 8)
+            }
+            if (cmap < 0) null else cmapOf(b, cmap)
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    /** Reads a cmap table: the best Unicode subtable, format 12 (all planes) or 4 (basic plane). */
+    fun cmapOf(b: ByteBuffer, off: Int): IntArray? {
+        b.order(ByteOrder.BIG_ENDIAN)
+        val n = u16(b, off + 2)
+        var best = -1
+        var bestScore = -1
+        for (i in 0 until n) {
+            val r = off + 4 + 8 * i
+            val platform = u16(b, r)
+            val enc = u16(b, r + 2)
+            val sub = off + b.getInt(r + 4)
+            val format = u16(b, sub)
+            val score = when {
+                format == 12 && (platform == 0 || (platform == 3 && enc == 10)) -> 4
+                format == 4 && (platform == 0 || (platform == 3 && enc == 1)) -> 3
+                format == 4 && platform == 3 && enc == 0 -> 2   // symbol fonts
+                else -> -1
+            }
+            if (score > bestScore) { bestScore = score; best = sub }
+        }
+        if (best < 0) return null
+        val out = java.util.TreeSet<Int>()
+        val limit = 120_000
+        when (u16(b, best)) {
+            12 -> {
+                val groups = b.getInt(best + 12)
+                for (g in 0 until groups.coerceAtMost(100_000)) {
+                    val r = best + 16 + 12 * g
+                    val start = b.getInt(r)
+                    val end = b.getInt(r + 4)
+                    val glyph = b.getInt(r + 8)
+                    if (start < 0 || end < start || end > 0x10FFFF) continue
+                    for (c in start..end) {
+                        if (glyph + (c - start) != 0) out += c
+                        if (out.size >= limit) break
+                    }
+                }
+            }
+            4 -> {
+                val segX2 = u16(b, best + 6)
+                val seg = segX2 / 2
+                val ends = best + 14
+                val starts = ends + segX2 + 2
+                val deltas = starts + segX2
+                val ranges = deltas + segX2
+                for (i in 0 until seg) {
+                    val end = u16(b, ends + 2 * i)
+                    val start = u16(b, starts + 2 * i)
+                    val delta = b.getShort(deltas + 2 * i).toInt()
+                    val ro = u16(b, ranges + 2 * i)
+                    if (start > end) continue
+                    for (c in start..end) {
+                        if (c == 0xFFFF) continue
+                        val glyph = if (ro == 0) (c + delta) and 0xFFFF else {
+                            val g = u16(b, ranges + 2 * i + ro + 2 * (c - start))
+                            if (g == 0) 0 else (g + delta) and 0xFFFF
+                        }
+                        if (glyph != 0) out += c
+                        if (out.size >= limit) break
+                    }
+                }
+            }
+            else -> return null
+        }
+        return out.toIntArray()
+    }
+
     private fun features(b: ByteBuffer, off: Int): List<String> {
         val list = off + u16(b, off + 6)
         val count = u16(b, list)

@@ -57,8 +57,6 @@ object Renderer {
         p.isFakeBoldText = s.fakeBold
         val vs = Formats.variations(Fonts.axisValues(s, info))
         if (vs.isNotEmpty()) runCatching { p.setFontVariationSettings(vs) }
-        val fs = Formats.features(s.features, s.extraFeatures)
-        if (fs.isNotEmpty()) runCatching { p.fontFeatureSettings = fs }
         return p
     }
 
@@ -140,7 +138,7 @@ object Renderer {
 
     /** The section's text right now, or null when it's hidden. */
     fun textOf(s: ElementStyle, now: ZonedDateTime, snap: () -> DeviceSnapshot): String? =
-        if (!s.visible) null else Template.render(s.text, s.locale, s.textCase, now, snap)?.takeIf { it.isNotEmpty() }
+        if (!s.visible) null else Template.render(s.text, "", s.textCase, now, snap)?.takeIf { it.isNotEmpty() }
 
     fun measure(c: Context, s: ElementStyle, text: String?, density: Float): Block? {
         if (text.isNullOrEmpty()) return null
@@ -370,7 +368,7 @@ object Renderer {
     fun description(c: Context, style: WidgetStyle, now: ZonedDateTime): String {
         val snap = snapshotFor(c)
         return style.sections.mapNotNull { s ->
-            if (!s.visible) null else Template.render(s.text, s.locale, TextCase.AS_IS, now, snap)?.replace('\n', ' ')
+            if (!s.visible) null else Template.render(s.text, "", TextCase.AS_IS, now, snap)?.replace('\n', ' ')
         }.joinToString(", ")
     }
 }

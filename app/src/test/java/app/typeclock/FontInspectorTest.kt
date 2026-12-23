@@ -71,4 +71,37 @@ class FontInspectorTest {
         assertTrue(info!!.fullName!!.isNotBlank())
         assertTrue(info.features.isNotEmpty())
     }
+
+    @Test
+    fun readsTheCharacterMap() {
+        // format 4: A, B and C
+        val f4 = ByteBuffer.allocate(64)
+        f4.putShort(0); f4.putShort(1)
+        f4.putShort(3); f4.putShort(1); f4.putInt(12)
+        f4.putShort(4); f4.putShort(32); f4.putShort(0); f4.putShort(4); f4.putShort(4); f4.putShort(1); f4.putShort(0)
+        f4.putShort(0x43); f4.putShort(0xFFFF.toShort())       // end codes
+        f4.putShort(0)                                         // padding
+        f4.putShort(0x41); f4.putShort(0xFFFF.toShort())       // start codes
+        f4.putShort((1 - 0x41).toShort()); f4.putShort(1)      // deltas
+        f4.putShort(0); f4.putShort(0)                         // range offsets
+        assertEquals(listOf(0x41, 0x42, 0x43), FontInspector.cmapOf(f4, 0)!!.toList())
+
+        // format 12: three characters outside the basic plane
+        val f12 = ByteBuffer.allocate(64)
+        f12.putShort(0); f12.putShort(1)
+        f12.putShort(0); f12.putShort(4); f12.putInt(12)
+        f12.putShort(12); f12.putShort(0); f12.putInt(28); f12.putInt(0); f12.putInt(1)
+        f12.putInt(0x1F600); f12.putInt(0x1F602); f12.putInt(5)
+        assertEquals(listOf(0x1F600, 0x1F601, 0x1F602), FontInspector.cmapOf(f12, 0)!!.toList())
+    }
+
+    @Test
+    fun readsARealFontsCharacters() {
+        val f = File("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
+        assumeTrue(f.isFile)
+        val cps = FontInspector.codepoints(f)!!.toSet()
+        assertTrue(0x41 in cps)
+        assertTrue(0x2605 in cps)   // black star
+        assertTrue(cps.size > 1000)
+    }
 }

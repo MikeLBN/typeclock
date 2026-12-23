@@ -91,6 +91,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -352,6 +357,8 @@ fun ElementEditor(
     var picking by remember { mutableStateOf(false) }
     var showHelp by remember { mutableStateOf(false) }
     var showVars by remember { mutableStateOf(false) }
+    var showSymbols by remember { mutableStateOf(false) }
+    val sectionFamily = remember(s.font, s.ttcIndex, fontsVersion) { FontFamily(Fonts.base(ctx, s.font, s.ttcIndex)) }
     var confirmDelete by remember { mutableStateOf(false) }
 
     Section("Section", initiallyOpen = true) {
@@ -407,8 +414,17 @@ fun ElementEditor(
             field = TextFieldValue(t, TextRange(at + add.length))
             onChange(s.copy(text = t))
         }
+        // A picked symbol goes in exactly as it is; a brace is doubled so it shows as a brace.
+        fun insertSymbol(cp: Int) {
+            val ch = String(Character.toChars(cp)).let { if (it == "{" || it == "}") it + it else it }
+            val cur = if (field.text == s.text) field else TextFieldValue(s.text, TextRange(s.text.length))
+            val at = cur.selection.max.coerceIn(0, cur.text.length)
+            val t = cur.text.substring(0, at) + ch + cur.text.substring(at)
+            field = TextFieldValue(t, TextRange(at + ch.length))
+            onChange(s.copy(text = t))
+        }
         val err = remember(s.text) { Template.error(s.text) }
-        val shows = Template.render(s.text, s.locale, s.textCase, now, snap)
+        val shows = Template.render(s.text, "", s.textCase, now, snap)
         OutlinedTextField(
             value = field,
             onValueChange = { field = it; if (it.text != s.text) onChange(s.copy(text = it.text)) },
@@ -423,7 +439,7 @@ fun ElementEditor(
                     },
                 )
             },
-            textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
+            textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = sectionFamily),
             modifier = Modifier.fillMaxWidth(),
             maxLines = 5,
         )
@@ -433,23 +449,17 @@ fun ElementEditor(
                 SuggestionChip(onClick = { insert(p) }, label = { Text(p.replace("\n", "↵")) })
             }
         }
-        TextButton(onClick = { showVars = !showVars }) { Text(if (showVars) "Hide variables" else "Insert a variable") }
-        if (showVars) VariableList(s.locale, now, snap) { insert(it) }
+        Row {
+            TextButton(onClick = { showVars = !showVars }) { Text(if (showVars) "Hide variables" else "Insert a variable") }
+            TextButton(onClick = { showSymbols = true }) { Text("Symbols") }
+        }
+        if (showSymbols) {
+            SymbolPicker(s.font, s.ttcIndex, fontsVersion, onPick = { insertSymbol(it) }, onDismiss = { showSymbols = false })
+        }
+        if (showVars) VariableList("", now, snap) { insert(it) }
         TextButton(onClick = { showHelp = !showHelp }) { Text(if (showHelp) "Hide format codes" else "Time and date format codes") }
         if (showHelp) {
             Text(FORMAT_HELP, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
-        }
-        OutlinedTextField(
-            value = s.locale,
-            onValueChange = { onChange(s.copy(locale = it.trim())) },
-            label = { Text("Language for names") },
-            placeholder = { Text("Phone language") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None),
-        )
-        Choice(null, listOf("" to "Phone", "en" to "English", "pl" to "Polski", "de" to "Deutsch"), s.locale) {
-            onChange(s.copy(locale = it))
         }
         Choice("Letter case", listOf(TextCase.AS_IS to "As is", TextCase.UPPER to "UPPER", TextCase.LOWER to "lower", TextCase.TITLE to "Title"), s.textCase) {
             onChange(s.copy(textCase = it))
@@ -514,44 +524,6 @@ fun ElementEditor(
             }
         }
         AddPair("opsz", "36", "Add") { tag, v -> onChange(s.copy(axes = s.axes + (tag to v))) }
-    }
-
-    Section("OpenType features") {
-        var showAll by remember { mutableStateOf(false) }
-        val own = info?.features.orEmpty()
-        val tags = (if (own.isNotEmpty()) own else FeatureNames.common) + s.features.keys.filter { it !in own && it !in FeatureNames.common }
-        val hasTechnical = tags.any { it in FeatureNames.technical }
-        Hint(
-            (if (own.isNotEmpty()) "Features in this font." else "Common features (this font's own list isn't known, so some may do nothing).") +
-                " Tap once for on, again for off, again for the font's default."
-        )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            tags.distinct().filter { showAll || it !in FeatureNames.technical || it in s.features }.forEach { tag ->
-                val st = s.features[tag]
-                val name = FeatureNames.name(tag)
-                val state = when (st) { null -> ""; 0 -> " · off"; 1 -> " · on"; else -> " · $st" }
-                FilterChip(
-                    selected = st != null,
-                    onClick = {
-                        val next = when (st) { null -> 1; 0 -> null; else -> 0 }
-                        onChange(s.copy(features = if (next == null) s.features - tag else s.features + (tag to next)))
-                    },
-                    label = { Text(tag + (if (name != null) " $name" else "") + state) },
-                )
-            }
-        }
-        if (hasTechnical) {
-            TextButton(onClick = { showAll = !showAll }) { Text(if (showAll) "Hide shaping features" else "Show shaping features too") }
-        }
-        OutlinedTextField(
-            value = s.extraFeatures,
-            onValueChange = { onChange(s.copy(extraFeatures = it)) },
-            label = { Text("More feature settings") },
-            placeholder = { Text("'cv05' 2, 'ss03' 1") },
-            supportingText = { Text("For values above 1, e.g. which alternate of a character variant") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
     }
 
     Section("Spacing and shape") {
@@ -753,4 +725,103 @@ private fun VariableList(localeTag: String, now: ZonedDateTime, snap: () -> Devi
         }
         Hint("Values refresh when the widget redraws, once a minute.")
     }
+}
+
+private fun isPrivateUse(cp: Int) = cp in 0xE000..0xF8FF || cp >= 0xF0000
+
+private fun isMark(cp: Int): Boolean {
+    val t = Character.getType(cp)
+    return t == Character.NON_SPACING_MARK.toInt() || t == Character.ENCLOSING_MARK.toInt() || t == Character.COMBINING_SPACING_MARK.toInt()
+}
+
+private fun blockName(cp: Int): String =
+    if (isPrivateUse(cp)) "Icons (private use)"
+    else (runCatching { Character.UnicodeBlock.of(cp)?.toString() }.getOrNull() ?: "Other")
+        .split('_').joinToString(" ") { w -> w.lowercase(Locale.US).replaceFirstChar { it.titlecase(Locale.US) } }
+
+private fun codeLabel(cp: Int) = "U+" + Integer.toHexString(cp).uppercase(Locale.US).padStart(4, '0')
+
+/** Like an emoji picker, but for the characters the section's own font has. */
+@Composable
+private fun SymbolPicker(font: String, ttc: Int, fontsVersion: Int, onPick: (Int) -> Unit, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val app = ctx.applicationContext
+    val family = remember(font, ttc, fontsVersion) { FontFamily(Fonts.base(app, font, ttc)) }
+    val chars by produceState<IntArray?>(null, font, ttc, fontsVersion) {
+        value = withContext(Dispatchers.Default) { runCatching { Fonts.characters(app, font, ttc) }.getOrDefault(IntArray(0)) }
+    }
+    var kind by remember { mutableIntStateOf(-1) }   // 0 symbols, 1 icons, 2 everything
+    var query by remember { mutableStateOf("") }
+    var last by remember { mutableStateOf<Int?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Symbols in " + Fonts.label(app, font, ttc), maxLines = 2) },
+        text = {
+            Column {
+                val all = chars
+                if (all == null) {
+                    Text("Reading the font…")
+                } else {
+                    val symbols = remember(all) { all.filter { !Character.isLetterOrDigit(it) && !isPrivateUse(it) && !isMark(it) } }
+                    val icons = remember(all) { all.filter { isPrivateUse(it) } }
+                    val k = if (kind >= 0) kind else if (icons.size > symbols.size) 1 else if (symbols.isNotEmpty()) 0 else 2
+                    Choice(null, buildList {
+                        add(0 to "Symbols (${symbols.size})")
+                        if (icons.isNotEmpty()) add(1 to "Icons (${icons.size})")
+                        add(2 to "Everything (${all.size})")
+                    }, k) { kind = it }
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        label = { Text("Search by name or code") },
+                        placeholder = { Text("star, arrow, U+2605") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    val base = when (k) { 0 -> symbols; 1 -> icons; else -> all.toList() }
+                    val q = query.trim()
+                    val shown = remember(base, q) {
+                        if (q.isEmpty()) base else {
+                            val hex = q.removePrefix("U+").removePrefix("u+").toIntOrNull(16)
+                            base.filter { cp ->
+                                cp == hex || String(Character.toChars(cp)) == q ||
+                                    (q.length > 1 && (runCatching { Character.getName(cp) }.getOrNull()?.contains(q, ignoreCase = true) == true))
+                            }
+                        }
+                    }
+                    val groups = remember(shown) { shown.groupBy { blockName(it) } }
+                    if (shown.isEmpty()) {
+                        Text(if (all.isEmpty()) "Couldn't read this font's characters." else "Nothing matches.", Modifier.padding(vertical = 12.dp))
+                    }
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(48.dp),
+                        modifier = Modifier.fillMaxWidth().height(340.dp),
+                    ) {
+                        groups.forEach { (name, cps) ->
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                Text(name, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
+                            }
+                            items(cps) { cp ->
+                                Box(
+                                    Modifier.size(48.dp).clickable { onPick(cp); last = cp },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(String(Character.toChars(cp)), fontFamily = family, fontSize = 24.sp, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                    val l = last
+                    Text(
+                        if (l == null) "Tap a symbol to add it where the cursor is." else
+                            "Added " + String(Character.toChars(l)) + "  " + (runCatching { Character.getName(l) }.getOrNull()?.lowercase(Locale.US) ?: "") + " " + codeLabel(l),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 6.dp),
+                        maxLines = 2,
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+    )
 }

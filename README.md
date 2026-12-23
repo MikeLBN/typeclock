@@ -25,7 +25,8 @@ For each section:
 
 - **Text**: any words, with variables in braces, e.g. `{time:HH:mm}`, `Battery {battery}%` or
   `Alarm {alarm:EEE HH:mm}`. New lines are allowed. A section whose variables are all empty
-  (no alarm set, not charging) hides itself. Language for day and month names, letter case
+  (no alarm set, not charging) hides itself. Day and month names follow the phone's language.
+  Letter case
 - **Variables** (all read without asking for any permission):
   - time and date: `{time:…}`, `{date:…}` with any Java date/time pattern
   - alarm: `{alarm:…}` next alarm in any pattern, `{alarm-in}` time left until it
@@ -43,9 +44,9 @@ For each section:
   width class). Letters are never squashed; a font with one width stays as it is
 - **Variable axes**: a slider for every axis the font has (read from its `fvar` table), plus any
   axis by tag
-- **OpenType features**: every feature in the font's GSUB/GPOS tables as an on/off chip
-  (tabular figures, slashed zero, stylistic sets, character variants…), plus free text for
-  values like `'cv05' 2`
+- **Symbols**: a picker, like an emoji picker, with every character the section's font has
+  (read from an imported font's own character map), grouped by Unicode block, with search by
+  name or code. Icon fonts' private-use glyphs get their own tab
 - **Spacing and shape**: letter spacing, line height, slant, trim to the letters
 - **Color**: solid or two-color gradient at any angle, opacity, hollow letters
 - **Outline**, **shadow / glow**, **alignment** and **nudging** in dp

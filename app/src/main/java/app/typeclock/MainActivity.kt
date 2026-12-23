@@ -230,7 +230,7 @@ fun FontsScreen(onBack: () -> Unit) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = pad.calculateTopPadding(), bottom = pad.calculateBottomPadding() + 24.dp)) {
             item {
                 Column(Modifier.padding(16.dp)) {
-                    Hint("Add .ttf, .otf or .ttc font files (several at once is fine). They're copied into the app, so you can delete the downloads afterwards. Variable fonts get a slider for every axis, and each font's OpenType features show up in the editor.")
+                    Hint("Add .ttf, .otf or .ttc font files (several at once is fine). They're copied into the app, so you can delete the downloads afterwards. Variable fonts get a slider for every axis in the editor.")
                     Button(onClick = { importer.launch(arrayOf("*/*")) }) { Text("Add font files") }
                 }
             }
@@ -247,7 +247,6 @@ fun FontsScreen(onBack: () -> Unit) {
                                 add(ref.removePrefix("file:"))
                                 if ((info?.faceCount ?: 1) > 1) add("${info?.faceCount} faces")
                                 if (axes.isNotEmpty()) add("axes: " + axes.joinToString { "${it.tag} ${fmtNum(it.min, 0)}–${fmtNum(it.max, 0)}" })
-                                add("${info?.features?.size ?: 0} OpenType features")
                             }.joinToString(" · ")
                             Hint(detail)
                         }

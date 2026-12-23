@@ -63,6 +63,7 @@ object Fonts {
     @Synchronized
     fun forget(ref: String) {
         baseCache.keys.removeAll { it.startsWith("$ref#") }
+        synchronized(symbolCache) { symbolCache.keys.removeAll { it.startsWith("$ref#") } }
         infoCache.clear()
     }
 
@@ -152,6 +153,32 @@ object Fonts {
             if (want != null) m["wdth"] = want.coerceIn(a.min, a.max)
         }
         return m
+    }
+
+    private val symbolCache = HashMap<String, IntArray>()
+
+    /**
+     * The characters the font can draw, for the Symbols picker. Imported files are read from their
+     * own character map; for the phone's built-in fonts each likely character is tried in turn.
+     */
+    fun characters(c: Context, ref: String, ttc: Int): IntArray {
+        val key = "$ref#$ttc"
+        synchronized(symbolCache) { symbolCache[key]?.let { return it } }
+        val all = file(c, ref)?.let { FontInspector.codepoints(it, ttc) } ?: run {
+            val p = android.graphics.Paint()
+            p.typeface = base(c, ref, ttc)
+            val ranges = listOf(
+                0x21..0x7E, 0xA1..0x24F, 0x2B0..0x2FF, 0x370..0x3FF, 0x400..0x4FF,
+                0x2000..0x2BFF, 0x2E00..0x2E7F, 0x3000..0x303F, 0xFB00..0xFB06,
+            )
+            ranges.flatMap { r -> r.filter { cp -> runCatching { p.hasGlyph(String(Character.toChars(cp))) }.getOrDefault(false) } }.toIntArray()
+        }
+        val shown = all.filter { cp ->
+            cp >= 0x20 && !Character.isISOControl(cp) && !Character.isSpaceChar(cp) && !Character.isWhitespace(cp) &&
+                Character.getType(cp) != Character.FORMAT.toInt() && Character.getType(cp) != Character.SURROGATE.toInt()
+        }.toIntArray()
+        synchronized(symbolCache) { symbolCache[key] = shown }
+        return shown
     }
 
     /** Copies a picked file into the app. Returns the new font's ref, or throws with a readable message. */
