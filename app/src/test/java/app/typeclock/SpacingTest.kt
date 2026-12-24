@@ -110,4 +110,44 @@ class SpacingTest {
         val right = maxAlpha(w * 2 / 3, w)
         assertTrue("hours $left, minutes $right", left > 240 && right in 80..120)
     }
+
+    /** Final x of the hours' right ink edge and the minutes' left one, in widget pixels. */
+    private fun anchoredEdges(font: String, mode: BoxMode, h: Int, m: Int): Pair<Float, Float> {
+        val hours = ClockSection.copy(text = "{time:HH}", font = font, weight = 200, boxMode = mode, align = Align.END, anchor = 50f)
+        val minutes = hours.copy(text = "{time:mm}", placement = Placement.NEXT_TO, align = Align.START, offsetX = 4f, color = 0x99FFFFFF.toInt())
+        val date = DateSection.copy(boxMode = mode)
+        val st = WidgetStyle(sections = listOf(hours, minutes, date), layout = LayoutStyle(padding = 0f), v = 2)
+        val t = ZonedDateTime.of(2026, 12, 24, h, m, 0, 0, zone)
+        val a = Renderer.arrange(c, st, t, 2f)!!
+        val pl = Renderer.place(a, st.layout, 600, 260, 2f)
+        fun fx(i: Int, inkX: Float) = pl.tx + pl.scale * (a.pos[i].x + a.order[i].xs[0] + inkX)
+        val r = fx(0, Renderer.inkOf(a.order[0].paint, a.order[0].lines[0], 0f).right)
+        val l = fx(1, Renderer.inkOf(a.order[1].paint, a.order[1].lines[0], 0f).left)
+        return r to l
+    }
+
+    @Test
+    fun anchoredHoursAndMinutesMeetAtTheSamePoint() {
+        val report = StringBuilder("\nAnchored at 50% (hours Line up Right, minutes Left, minutes nudged 4 dp), widget 600 px wide:\n")
+        for (font in fonts()) {
+            for (mode in listOf(BoxMode.LETTERS, BoxMode.FONT)) {
+                val e = times.map { (h, m) -> anchoredEdges(font, mode, h, m) }
+                report.append(String.format("%-34s %-8s ", font, mode))
+                e.forEachIndexed { i, (r, l) ->
+                    val (h, m) = times[i]
+                    report.append(String.format("%02d:%02d hours end %6.1f, gap %5.1f  ", h, m, r, l - r))
+                }
+                report.append('\n')
+                if (mode == BoxMode.LETTERS) {
+                    val gaps = e.map { it.second - it.first }
+                    assertTrue("$font gaps $gaps", gaps.max() - gaps.min() < 0.6f)
+                    val ends = e.map { it.first }
+                    assertTrue("$font ends $ends", ends.max() - ends.min() < 0.6f)
+                    assertEquals(300f, ends.first(), 2.5f)
+                }
+            }
+        }
+        println(report)
+    }
 }
+

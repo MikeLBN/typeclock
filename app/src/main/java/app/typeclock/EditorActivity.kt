@@ -515,12 +515,21 @@ fun ElementEditor(
                 listOf(Placement.NEW_ROW to "On a new row", Placement.NEXT_TO to "Next to the previous", Placement.ON_TOP to "On top of the previous"),
                 s.placement,
             ) { onChange(s.copy(placement = it)) }
-            if (s.placement != Placement.ON_TOP) {
+            if (s.placement != Placement.ON_TOP && s.anchor == null) {
                 ValueSlider(
                     if (s.placement == Placement.NEW_ROW) "Gap above this row" else "Gap before this section",
                     s.gapBefore ?: sharedGap, -60f..120f, decimals = 0, unit = " dp",
                     onChange = { onChange(s.copy(gapBefore = it)) },
                 )
+            }
+        }
+        if (s.placement != Placement.ON_TOP || index == 0) {
+            SwitchRow("Anchor to a point", s.anchor != null, "Its Line up edge stays at a fixed point across the widget") {
+                onChange(s.copy(anchor = if (it) 50f else null))
+            }
+            s.anchor?.let { a ->
+                ValueSlider("Anchor", a, 0f..100f, decimals = 1, unit = "% of the width", default = 50f, onChange = { onChange(s.copy(anchor = it)) })
+                Hint("Line up (Position) picks the edge: Right puts its right edge at the anchor, Left its left edge, Center its middle. Nudge right adds space from the anchor.")
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

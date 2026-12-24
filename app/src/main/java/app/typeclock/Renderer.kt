@@ -255,7 +255,15 @@ object Renderer {
     }
 
     /** Where each block goes, before scaling. u is the box that everything, padding included, covers. */
-    class Arranged(val order: List<Block>, val pos: List<PointF>, val u: RectF)
+    class Arranged(val order: List<Block>, val pos: List<PointF>, val u: RectF, val anchored: List<AnchorGroup> = emptyList())
+
+    /**
+     * A section pinned by its anchor, with anything drawn on top of it. `blocks` index into order;
+     * their pos.x is relative to the group's left edge until the widget's size is known.
+     */
+    class AnchorGroup(val blocks: List<Int>, val w: Float, val anchor: Float, val align: Align, val padL: Float, val padR: Float)
+
+    private fun frac(a: Align) = when (a) { Align.START -> 0f; Align.CENTER -> 0.5f; Align.END -> 1f }
 
     /** Reads the phone's values once, and only if a section uses a variable that needs them. */
     fun snapshotFor(c: Context): () -> DeviceSnapshot {
@@ -288,48 +296,104 @@ object Renderer {
         val pos = ArrayList<PointF>()
         class RowBox(val start: Int, val w: Float, val h: Float, val align: Align)
         val boxes = ArrayList<RowBox>()
+        val anchoredIdx = ArrayList<Pair<Int, ArrayList<Int>>>()   // row index, block indices
         var y = 0f
         for ((ri, row) in rows.withIndex()) {
             if (ri > 0) y += (row.first().first().s.gapBefore?.times(density)) ?: gap
             val start = order.size
             val rowH = row.maxOf { g -> g.maxOf { it.lh } }
             var x = 0f
-            for ((gi, g) in row.withIndex()) {
-                if (gi > 0) x += (g.first().s.gapBefore?.times(density)) ?: gap
+            var flowed = 0
+            for (g in row) {
                 val gw = g.maxOf { it.lw }
                 val gh = g.maxOf { it.lh }
                 val gy = alignIn(l.crossAlign, rowH, gh)
+                // an anchored section keeps its row's height but takes no room in the row's flow
+                val pinned = g.first().s.anchor != null
+                if (!pinned && flowed > 0) x += (g.first().s.gapBefore?.times(density)) ?: gap
+                val gx = if (pinned) 0f else x
+                val idx = ArrayList<Int>()
                 for (b in g) {
+                    idx += order.size
                     order += b
-                    pos += PointF(x + alignIn(b.s.align, gw, b.lw), y + gy + alignIn(l.crossAlign, gh, b.lh))
+                    pos += PointF(gx + alignIn(b.s.align, gw, b.lw), y + gy + alignIn(l.crossAlign, gh, b.lh))
                 }
-                x += gw
+                if (pinned) anchoredIdx += ri to idx else { x += gw; flowed++ }
             }
             boxes += RowBox(start, x, rowH, row.first().first().s.align)
             y += rowH
         }
         val contentW = boxes.maxOf { it.w }
+        val pinnedSet = anchoredIdx.flatMap { it.second }.toSet()
         for ((ri, r) in boxes.withIndex()) {
             val end = if (ri + 1 < boxes.size) boxes[ri + 1].start else order.size
             val dx = alignIn(r.align, contentW, r.w)
-            for (k in r.start until end) pos[k].offset(dx, 0f)
+            for (k in r.start until end) if (k !in pinnedSet) pos[k].offset(dx, 0f)
         }
-        val u = RectF()
+        // u: the flowing sections across, every section down
+        var u: RectF? = null
+        var top = Float.MAX_VALUE
+        var bottom = -Float.MAX_VALUE
         order.forEachIndexed { i, b ->
             val p = pos[i]
             p.offset(b.s.offsetX * density, b.s.offsetY * density)
             val r = RectF(p.x - b.lpadL, p.y - b.lpadT, p.x + b.lw + b.lpadR, p.y + b.lh + b.lpadB)
-            if (i == 0) u.set(r) else u.union(r)
+            top = min(top, r.top); bottom = max(bottom, r.bottom)
+            if (i !in pinnedSet) { if (u == null) u = RectF(r) else u!!.union(r) }
         }
-        return Arranged(order, pos, u)
+        val box = u?.let { RectF(it.left, top, it.right, bottom) } ?: RectF(0f, top, 0f, bottom)
+        val groups = anchoredIdx.map { (_, idx) ->
+            val first = order[idx.first()]
+            val gw = idx.maxOf { order[it].lw }
+            AnchorGroup(
+                idx, gw, first.s.anchor!!.coerceIn(0f, 100f), first.s.align,
+                idx.maxOf { order[it].lpadL - pos[it].x }.coerceAtLeast(0f),
+                idx.maxOf { pos[it].x + order[it].lw + order[it].lpadR - gw }.coerceAtLeast(0f),
+            )
+        }
+        return Arranged(order, pos, box, groups)
+    }
+
+    /** Where the arranged content goes in a widget of w × h: final = (tx, ty) + scale × content. */
+    class Placed(val a: Arranged, val scale: Float, val fit: Float, val tx: Float, val ty: Float)
+
+    /**
+     * Scales and places the content in the widget. An anchored section's Line up edge goes at its
+     * percentage of the widget's width (inside the padding), whatever the other sections do.
+     */
+    fun place(a: Arranged, l: LayoutStyle, w: Int, h: Int, density: Float): Placed {
+        val pad = l.padding * density + SAFE
+        val aw = max(1f, w - 2 * pad)
+        val ah = max(1f, h - 2 * pad)
+        val u = a.u
+        var fit = min(aw / max(1f, u.width()), ah / max(1f, u.height()))
+        for (g in a.anchored) {
+            val at = g.anchor / 100f * aw
+            val left = frac(g.align) * g.w + g.padL
+            val right = (1f - frac(g.align)) * g.w + g.padR
+            if (left > 0f) fit = min(fit, max(at, 1f) / left)
+            if (right > 0f) fit = min(fit, max(aw - at, 1f) / right)
+        }
+        val scale = when (l.scaleMode) {
+            ScaleMode.FIXED -> 1f
+            ScaleMode.SHRINK -> min(1f, fit)
+            ScaleMode.FILL -> fit
+        }
+        val tx = pad + alignIn(l.hAlign, aw, u.width() * scale) - u.left * scale
+        val ty = pad + alignIn(l.vAlign, ah, u.height() * scale) - u.top * scale
+        for (g in a.anchored) {
+            val edge = pad + g.anchor / 100f * aw
+            val groupLeft = (edge - tx) / scale - frac(g.align) * g.w
+            for (i in g.blocks) a.pos[i].offset(groupLeft, 0f)
+        }
+        return Placed(a, scale, fit, tx, ty)
     }
 
     /** False when "Keep my sizes" is on and the text is bigger than the widget, so it gets cut off. */
     fun fits(c: Context, style: WidgetStyle, now: ZonedDateTime, w: Int, h: Int, density: Float): Boolean {
         if (style.layout.scaleMode != ScaleMode.FIXED) return true
         val a = arrange(c, style, now, density) ?: return true
-        val pad = style.layout.padding * density + SAFE
-        return a.u.width() <= max(1f, w - 2 * pad) + 0.5f && a.u.height() <= max(1f, h - 2 * pad) + 0.5f
+        return place(a, style.layout, w, h, density).fit >= 0.999f
     }
 
     fun render(c: Context, style: WidgetStyle, now: ZonedDateTime, w: Int, h: Int, density: Float): Bitmap {
@@ -345,24 +409,12 @@ object Renderer {
             cv.drawRoundRect(0f, 0f, bw.toFloat(), bh.toFloat(), rr, rr, bp)
         }
         val a = arrange(c, style, now, density) ?: return bmp
-        val order = a.order
-        val pos = a.pos
-        val u = a.u
-        // two spare pixels on every side, so antialiasing at the outermost letter is never cut
-        val pad = l.padding * density + SAFE
-        val aw = max(1f, bw - 2 * pad)
-        val ah = max(1f, bh - 2 * pad)
-        val fit = min(aw / max(1f, u.width()), ah / max(1f, u.height()))
-        val scale = when (l.scaleMode) {
-            ScaleMode.FIXED -> 1f
-            ScaleMode.SHRINK -> min(1f, fit)
-            ScaleMode.FILL -> fit
-        }
+        // two spare pixels on every side (SAFE), so antialiasing at the outermost letter is never cut
+        val pl = place(a, l, bw, bh, density)
         cv.save()
-        cv.translate(pad + alignIn(l.hAlign, aw, u.width() * scale), pad + alignIn(l.vAlign, ah, u.height() * scale))
-        cv.scale(scale, scale)
-        cv.translate(-u.left, -u.top)
-        order.forEachIndexed { i, b -> drawBlock(cv, b, pos[i].x, pos[i].y) }
+        cv.translate(pl.tx, pl.ty)
+        cv.scale(pl.scale, pl.scale)
+        a.order.forEachIndexed { i, b -> drawBlock(cv, b, a.pos[i].x, a.pos[i].y) }
         cv.restore()
         return bmp
     }
