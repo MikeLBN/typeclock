@@ -29,6 +29,15 @@ jobs:
           set -o pipefail
           gradle testReleaseUnitTest assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
 
+      - name: Keep the test renders
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-renders
+          path: app/build/test-renders/
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Name the APK
         if: success()
         run: |

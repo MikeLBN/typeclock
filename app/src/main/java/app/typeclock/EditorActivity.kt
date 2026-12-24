@@ -227,17 +227,26 @@ fun EditorScreen(id: Int, initial: WidgetStyle, onStyle: (WidgetStyle) -> Unit, 
     var layoutsVersion by remember { mutableIntStateOf(0) }
     var exportName by remember { mutableStateOf("") }
     var exportStyle by remember { mutableStateOf<WidgetStyle?>(null) }
+    var exportAsk by remember { mutableStateOf(false) }
+    var exportFonts by remember { mutableStateOf(true) }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val st = exportStyle
         if (uri != null && st != null) scope.launch {
-            val r = withContext(Dispatchers.IO) { runCatching { Layouts.export(app, exportName, st, uri) } }
+            val r = withContext(Dispatchers.IO) { runCatching { Layouts.export(app, exportName, st, uri, exportFonts) } }
             Toast.makeText(ctx, if (r.isSuccess) "Exported $exportName" else (r.exceptionOrNull()?.message ?: "Couldn't export"), Toast.LENGTH_SHORT).show()
         }
     }
     fun exportLayout(name: String, st: WidgetStyle) {
         exportName = name
         exportStyle = st
-        exporter.launch(name.replace(Regex("[^A-Za-z0-9 ._()-]"), "_") + ".typeclock")
+        exportAsk = true
+    }
+    if (exportAsk) {
+        ExportDialog(exportName, exportFonts, onDismiss = { exportAsk = false }) { fonts ->
+            exportFonts = fonts
+            exportAsk = false
+            exporter.launch(exportName.replace(Regex("[^A-Za-z0-9 ._()-]"), "_") + ".typeclock")
+        }
     }
     val layoutImporter = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) scope.launch {
@@ -634,6 +643,9 @@ fun ElementEditor(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(Fonts.label(ctx, s.font, s.ttcIndex), style = MaterialTheme.typography.bodySmall)
+                if (Fonts.missing(ctx, s.font)) {
+                    Hint("Not on this phone yet. Showing " + Fonts.label(ctx, s.fallbackFont ?: "sys:sans-serif") + " until you import " + s.font.removePrefix("file:") + ".")
+                }
                 Text("12:45 Wed", fontFamily = family, fontSize = 26.sp, maxLines = 1)
             }
             Button(onClick = { picking = true }) { Text("Change") }
@@ -1096,6 +1108,14 @@ private fun LayoutsDialog(
         title = { Text("Layouts") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Standard", style = MaterialTheme.typography.labelLarge)
+                StandardLayouts.all.forEach { (n, st) ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(n, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                        TextButton(onClick = { onApply(st) }) { Text("Apply") }
+                    }
+                }
+                Text("Yours", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
                 if (names.isEmpty()) Text("No saved layouts yet. Use Save as layout in the menu, or import a .typeclock file.")
                 names.forEach { n ->
                     val st = remember(n, version) { Layouts.get(app, n) }
@@ -1152,3 +1172,21 @@ private fun LayoutsDialog(
         )
     }
 }
+
+/** Asks whether the export carries its imported fonts, then exports. */
+@Composable
+fun ExportDialog(name: String, fonts: Boolean, onDismiss: () -> Unit, onExport: (Boolean) -> Unit) {
+    var include by remember { mutableStateOf(fonts) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Export $name") },
+        text = {
+            SwitchRow("Include fonts", include, if (include) "The file carries the imported fonts it uses" else "Smaller file. A phone without the fonts uses close phone fonts") {
+                include = it
+            }
+        },
+        confirmButton = { TextButton(onClick = { onExport(include) }) { Text("Export") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+

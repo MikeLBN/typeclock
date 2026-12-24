@@ -171,8 +171,9 @@ object Renderer {
     fun textOf(s: ElementStyle, now: ZonedDateTime, snap: () -> DeviceSnapshot): String? =
         if (!s.visible) null else Template.render(s.text, "", s.textCase, now, snap)?.takeIf { it.isNotEmpty() }
 
-    fun measure(c: Context, s: ElementStyle, text: String?, density: Float): Block? {
+    fun measure(c: Context, original: ElementStyle, text: String?, density: Float): Block? {
         if (text.isNullOrEmpty()) return null
+        val s = Fonts.usable(c, original)
         val p = paintFor(c, s, density)
         val raw = text.split('\n')
         val spans = raw.map { accentSpans(it) }

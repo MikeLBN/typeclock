@@ -51,7 +51,8 @@ data class ElementStyle(
     val boxMode: BoxMode? = null,          // null = from tightBounds, as saved before this existed
     val accentColor: Int? = null,          // text between {accent} and {/accent}; null = the section's color
     val accentOpacity: Float = 0.5f,
-    val anchor: Float? = null,             // % of the widget's width where its Line up edge sits; null = in the row's flow
+    val anchor: Float? = null,
+    val fallbackFont: String? = null,      // a phone font to use while the imported font isn't on this phone             // % of the widget's width where its Line up edge sits; null = in the row's flow
     val locale: String = "",              // BCP-47 tag, "" = phone language
     val textCase: TextCase = TextCase.AS_IS,
     val font: String = "sys:sans-serif",  // "sys:<family>" or "file:<imported file name>"

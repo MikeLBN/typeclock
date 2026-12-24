@@ -181,6 +181,36 @@ object Fonts {
         return shown
     }
 
+    /**
+     * The phone font closest to an imported one, for when a layout's font isn't on a phone:
+     * a script face for handwriting, serif or monospace when the font is one, else sans of the
+     * same weight.
+     */
+    fun fallbackFor(info: FontInfo?): String {
+        if (info == null) return "sys:sans-serif"
+        val p = info.panose
+        val kind = p.getOrNull(0) ?: 0
+        val serif = p.getOrNull(1) ?: 0
+        val proportion = p.getOrNull(3) ?: 0
+        return when {
+            kind == 3 -> "sys:cursive"                       // handwritten
+            kind == 2 && proportion == 9 -> "sys:monospace"
+            kind == 2 && serif in 2..10 -> "sys:serif"
+            info.weightClass <= 150 -> "sys:sans-serif-thin"
+            info.weightClass <= 350 -> "sys:sans-serif-light"
+            info.weightClass <= 450 -> "sys:sans-serif"
+            info.weightClass <= 650 -> "sys:sans-serif-medium"
+            else -> "sys:sans-serif-black"
+        }
+    }
+
+    /** True when the section names an imported font that isn't on this phone. */
+    fun missing(c: Context, ref: String) = ref.startsWith("file:") && file(c, ref) == null
+
+    /** The section as it can be drawn here: its own font, or its fallback while that's missing. */
+    fun usable(c: Context, s: ElementStyle): ElementStyle =
+        if (missing(c, s.font)) s.copy(font = s.fallbackFont ?: "sys:sans-serif", ttcIndex = 0, axes = emptyMap()) else s
+
     /** Copies a picked file into the app. Returns the new font's ref, or throws with a readable message. */
     fun import(c: Context, uri: Uri): String {
         val cr = c.contentResolver

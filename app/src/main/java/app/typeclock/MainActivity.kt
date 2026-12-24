@@ -150,10 +150,13 @@ fun HomeScreen(refresh: Int, onFonts: () -> Unit, onChanged: () -> Unit) {
     }
 
     var exportName by remember { mutableStateOf("") }
+    var exportStyle by remember { mutableStateOf<WidgetStyle?>(null) }
+    var exportAsk by remember { mutableStateOf(false) }
+    var exportFonts by remember { mutableStateOf(true) }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        val st = Layouts.get(app, exportName)
+        val st = exportStyle
         if (uri != null && st != null) scope.launch {
-            val r = withContext(Dispatchers.IO) { runCatching { Layouts.export(app, exportName, st, uri) } }
+            val r = withContext(Dispatchers.IO) { runCatching { Layouts.export(app, exportName, st, uri, exportFonts) } }
             Toast.makeText(ctx, if (r.isSuccess) "Exported $exportName" else (r.exceptionOrNull()?.message ?: "Couldn't export"), Toast.LENGTH_SHORT).show()
         }
     }
@@ -171,6 +174,13 @@ fun HomeScreen(refresh: Int, onFonts: () -> Unit, onChanged: () -> Unit) {
         }
     }
 
+    if (exportAsk) {
+        ExportDialog(exportName, exportFonts, onDismiss = { exportAsk = false }) { f ->
+            exportFonts = f
+            exportAsk = false
+            exporter.launch(exportName.replace(Regex("[^A-Za-z0-9 ._()-]"), "_") + ".typeclock")
+        }
+    }
     choosing?.let { (name, st) ->
         AlertDialog(
             onDismissRequest = { choosing = null },
@@ -264,18 +274,30 @@ fun HomeScreen(refresh: Int, onFonts: () -> Unit, onChanged: () -> Unit) {
             }
             item {
                 Text(
-                    if (layouts.isEmpty()) "Layout library: empty. Save one from a widget's editor, or import a file." else "Layout library",
+                    if (layouts.isEmpty()) "Your layouts: none yet. Save one from a widget's editor, or import a file." else "Your layouts",
                     style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 2.dp),
                 )
             }
-            items(layouts, key = { it }) { n ->
+            items(layouts, key = { "mine:$it" }) { n ->
                 LayoutCard(
-                    n, refresh,
+                    n, "mine:$n#$refresh", { Layouts.get(app, n) },
                     onApply = { Layouts.get(app, n)?.let { use(n, it) } },
-                    onExport = { exportName = n; exporter.launch(n.replace(Regex("[^A-Za-z0-9 ._()-]"), "_") + ".typeclock") },
+                    onExport = { Layouts.get(app, n)?.let { exportName = n; exportStyle = it; exportAsk = true } },
                     onRename = { renaming = n },
                     onDelete = { deleting = n },
+                )
+            }
+            item {
+                Text("Standard layouts", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 2.dp))
+            }
+            items(StandardLayouts.all, key = { "std:" + it.first }) { (n, st) ->
+                LayoutCard(
+                    n, "std:$n#$refresh", { st },
+                    onApply = { use(n, st) },
+                    onExport = { exportName = n; exportStyle = st; exportAsk = true },
+                    onRename = null,
+                    onDelete = null,
                 )
             }
             item {
@@ -399,13 +421,21 @@ fun FontsScreen(onBack: () -> Unit) {
 
 /** A saved layout with a real render of it (its own fonts included) and what can be done with it. */
 @Composable
-private fun LayoutCard(name: String, refresh: Int, onApply: () -> Unit, onExport: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit) {
+private fun LayoutCard(
+    name: String,
+    key: String,
+    load: () -> WidgetStyle?,
+    onApply: () -> Unit,
+    onExport: () -> Unit,
+    onRename: (() -> Unit)?,
+    onDelete: (() -> Unit)?,
+) {
     val app = LocalContext.current.applicationContext
     val density = LocalDensity.current.density
-    val bmp by produceState<Bitmap?>(null, name, refresh) {
+    val bmp by produceState<Bitmap?>(null, key) {
         value = withContext(Dispatchers.Default) {
             runCatching {
-                val st = Layouts.get(app, name) ?: return@runCatching null
+                val st = load() ?: return@runCatching null
                 Renderer.render(app, st, ZonedDateTime.now(), (320 * density).roundToInt(), (160 * density).roundToInt(), density)
             }.getOrNull()
         }
@@ -422,8 +452,8 @@ private fun LayoutCard(name: String, refresh: Int, onApply: () -> Unit, onExport
             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(onClick = onApply) { Text("Apply") }
                 TextButton(onClick = onExport) { Text("Export") }
-                TextButton(onClick = onRename) { Text("Rename") }
-                TextButton(onClick = onDelete) { Text("Delete") }
+                onRename?.let { TextButton(onClick = it) { Text("Rename") } }
+                onDelete?.let { TextButton(onClick = it) { Text("Delete") } }
             }
         }
     }

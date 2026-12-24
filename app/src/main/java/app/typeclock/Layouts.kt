@@ -56,7 +56,15 @@ object Layouts {
         (s.sections + s.clock + s.date).map { it.font }.distinct().mapNotNull { Fonts.file(c, it) }
 
     /** Writes the layout and the imported fonts it uses into one zip file. */
-    fun export(c: Context, name: String, s: WidgetStyle, uri: Uri) {
+    /** Records, for each imported font, the phone font to use where that font isn't installed. */
+    fun withFallbacks(c: Context, s: WidgetStyle): WidgetStyle = s.copy(sections = s.sections.map { x ->
+        if (x.font.startsWith("file:") && x.fallbackFont == null && !Fonts.missing(c, x.font)) {
+            x.copy(fallbackFont = Fonts.fallbackFor(Fonts.info(c, x.font, x.ttcIndex)))
+        } else x
+    })
+
+    fun export(c: Context, name: String, s0: WidgetStyle, uri: Uri, includeFonts: Boolean = true) {
+        val s = withFallbacks(c, s0)
         val head = buildJsonObject {
             put("app", "Typeclock")
             put("format", 1)
@@ -64,10 +72,10 @@ object Layouts {
             put("style", json.parseToJsonElement(StyleJson.encode(s)))
         }
         val out = c.contentResolver.openOutputStream(uri) ?: error("Couldn't write the file")
-        exportTo(c, head, s, out)
+        exportTo(c, head, s, out, includeFonts)
     }
 
-    fun exportTo(c: Context, name: String, s: WidgetStyle, out: java.io.OutputStream) = exportTo(
+    fun exportTo(c: Context, name: String, s0: WidgetStyle, out: java.io.OutputStream, includeFonts: Boolean = true) = withFallbacks(c, s0).let { s -> exportTo(
         c,
         buildJsonObject {
             put("app", "Typeclock")
@@ -75,15 +83,15 @@ object Layouts {
             put("name", name)
             put("style", json.parseToJsonElement(StyleJson.encode(s)))
         },
-        s, out,
-    )
+        s, out, includeFonts,
+    ) }
 
-    private fun exportTo(c: Context, head: JsonObject, s: WidgetStyle, out: java.io.OutputStream) {
+    private fun exportTo(c: Context, head: JsonObject, s: WidgetStyle, out: java.io.OutputStream, includeFonts: Boolean) {
         ZipOutputStream(out).use { z ->
             z.putNextEntry(ZipEntry("layout.json"))
             z.write(head.toString().toByteArray())
             z.closeEntry()
-            for (f in fontFiles(c, s)) {
+            for (f in if (includeFonts) fontFiles(c, s) else emptyList()) {
                 z.putNextEntry(ZipEntry("fonts/" + f.name))
                 f.inputStream().use { it.copyTo(z) }
                 z.closeEntry()
@@ -171,3 +179,25 @@ object Layouts {
         return out.toByteArray()
     }
 }
+
+/**
+ * Layouts that come with the app. They name imported fonts by file name: a phone that has a font
+ * of that name imported uses it, any other phone draws with the fallback named next to it.
+ */
+object StandardLayouts {
+    val all: List<Pair<String, WidgetStyle>> by lazy {
+        listOfNotNull(
+            "Classic" to defaultStyle(Kind.CLOCK_DATE),
+            "Stacked" to WidgetStyle(
+                sections = listOf(
+                    ClockSection.copy(name = "Hours", text = "{time:HH}", size = 96f, weight = 200, boxMode = BoxMode.FONT),
+                    ClockSection.copy(name = "Minutes", text = "{time:mm}", size = 96f, weight = 200, opacity = 0.6f, gapBefore = -6f, boxMode = BoxMode.FONT),
+                    DateSection.copy(text = "{date:EEE d MMM}", textCase = TextCase.UPPER, letterSpacing = 0.3f, size = 14f, gapBefore = 8f),
+                ),
+                v = 2,
+            ),
+            StyleJson.decode("{\"sections\": [{\"text\": \"{date:EEEE}\", \"name\": \"Weekday\", \"placement\": \"ON_TOP\", \"rotation\": -6.0, \"textCase\": \"LOWER\", \"font\": \"file:la Compagnie des Ombres.ttf\", \"fallbackFont\": \"sys:cursive\", \"size\": 188.0, \"fillMode\": \"GRADIENT\", \"color\": 1426063359, \"color2\": -1459617793, \"opacity\": 0.2, \"offsetY\": 67.0}, {\"text\": \"{time:HH}\", \"name\": \"Hours\", \"placement\": \"ON_TOP\", \"anchor\": 50.0, \"font\": \"file:blinkmacsystemfont-ultralight.ttf\", \"fallbackFont\": \"sys:sans-serif-thin\", \"size\": 170.0, \"letterSpacing\": -0.05, \"shadowColor\": -16777216, \"align\": \"END\"}, {\"text\": \"{time:mm}\", \"name\": \"Minutes\", \"placement\": \"ON_TOP\", \"gapBefore\": 0.0, \"anchor\": 50.0, \"font\": \"file:blinkmacsystemfont-ultralight.ttf\", \"fallbackFont\": \"sys:sans-serif-thin\", \"size\": 170.0, \"weight\": 300, \"letterSpacing\": -0.05, \"opacity\": 0.66, \"shadowColor\": -16777216, \"align\": \"START\"}, {\"text\": \"{date:MMMM dd}\", \"name\": \"Date\", \"gapBefore\": -12.0, \"textCase\": \"UPPER\", \"font\": \"file:blinkmacsystemfont-light.ttf\", \"fallbackFont\": \"sys:sans-serif-light\", \"size\": 22.0, \"letterSpacing\": 0.8, \"lineHeight\": 1.2}, {\"text\": \"{battery}% • {battery-temp}°C\", \"name\": \"Battery\", \"gapBefore\": 14.0, \"boxColor\": 1291845632, \"boxPadY\": 6.0, \"font\": \"file:blinkmacsystemfont-light.ttf\", \"fallbackFont\": \"sys:sans-serif-light\", \"size\": 12.0, \"weight\": 600, \"lineHeight\": 1.2, \"opacity\": 0.6}], \"layout\": {\"gap\": 30.0, \"scaleMode\": \"FIXED\", \"vAlign\": \"START\"}, \"v\": 2}")?.let { "Script weekday" to it },
+        )
+    }
+}
+
