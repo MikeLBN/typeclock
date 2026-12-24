@@ -90,6 +90,29 @@ object Store {
 
     fun history(c: Context, id: Int): List<Pair<Long, String>> = History.decode(prefs(c).getString("hist_$id", null))
 
+    /**
+     * A layout waiting for the next widget added to the home screen (from Import with no widget yet).
+     * Only a widget added after it was set, within ten minutes, takes it.
+     */
+    fun setPending(c: Context, s: WidgetStyle) {
+        val after = WidgetUpdater.allIds(c).maxOrNull() ?: 0
+        prefs(c).edit().putString("pending", StyleJson.encode(s)).putInt("pending_after", after)
+            .putLong("pending_at", System.currentTimeMillis()).commit()
+    }
+
+    @Synchronized
+    fun takePending(c: Context, id: Int): WidgetStyle? {
+        val p = prefs(c)
+        val text = p.getString("pending", null) ?: return null
+        val fresh = System.currentTimeMillis() - p.getLong("pending_at", 0L) < 10 * 60_000L
+        if (!fresh) { p.edit().remove("pending").commit(); return null }
+        if (id <= p.getInt("pending_after", Int.MAX_VALUE) || has(c, id)) return null
+        val s = StyleJson.decode(text) ?: return null
+        p.edit().remove("pending").commit()
+        save(c, id, s)
+        return s
+    }
+
     fun delete(c: Context, id: Int) {
         prefs(c).edit().remove("style_$id").remove("size_$id").remove("hist_$id").apply()
     }
@@ -120,7 +143,7 @@ object WidgetUpdater {
             else -> Kind.CLOCK_DATE
         }
 
-    fun styleFor(c: Context, id: Int): WidgetStyle = Store.load(c, id) ?: defaultStyle(kindOf(c, id))
+    fun styleFor(c: Context, id: Int): WidgetStyle = Store.load(c, id) ?: Store.takePending(c, id) ?: defaultStyle(kindOf(c, id))
 
     /** The widget's size on the home screen in dp (portrait: narrowest width, tallest height). */
     fun sizeDp(c: Context, id: Int): Pair<Float, Float> {

@@ -62,4 +62,16 @@ class LayoutsTest {
         assertNotEquals("file:Mine.ttf", font)
         assertTrue(Fonts.file(c, font)!!.readBytes().contentEquals(real.readBytes()))
     }
+
+    @Test
+    fun aWidgetAddedAfterImportStartsWithTheLayout() {
+        val st = WidgetStyle(sections = listOf(ClockSection.copy(color = 0x12345678)), v = 2)
+        Store.save(c, 3, defaultStyle(Kind.CLOCK))
+        Store.setPending(c, st)
+        assertEquals(null, Store.takePending(c, 3))   // a widget that already has a style keeps it
+        assertEquals(st, WidgetUpdater.styleFor(c, 7))  // the new one takes the layout
+        assertEquals(st, Store.load(c, 7))
+        assertEquals(null, Store.takePending(c, 8))   // and only one widget does
+    }
 }
+

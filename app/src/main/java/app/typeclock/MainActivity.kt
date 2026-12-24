@@ -17,6 +17,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -94,11 +97,12 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun MainScreen(refresh: Int) {
     var fonts by remember { mutableStateOf(false) }
+    var local by remember { mutableIntStateOf(0) }
     if (fonts) {
         BackHandler { fonts = false }
         FontsScreen(onBack = { fonts = false })
     } else {
-        HomeScreen(refresh, onFonts = { fonts = true })
+        HomeScreen(refresh + local, onFonts = { fonts = true }, onChanged = { local++ })
     }
 }
 
@@ -110,9 +114,102 @@ private fun pin(c: Context, cls: Class<*>) {
 }
 
 @Composable
-fun HomeScreen(refresh: Int, onFonts: () -> Unit) {
+fun HomeScreen(refresh: Int, onFonts: () -> Unit, onChanged: () -> Unit) {
     val ctx = LocalContext.current
+    val app = ctx.applicationContext
+    val scope = rememberCoroutineScope()
     val ids = remember(refresh) { WidgetUpdater.allIds(ctx).toList() }
+    val layouts = remember(refresh) { Layouts.names(app) }
+    // a layout waiting for the person to pick which widget gets it
+    var choosing by remember { mutableStateOf<Pair<String, WidgetStyle>?>(null) }
+    var renaming by remember { mutableStateOf<String?>(null) }
+    var deleting by remember { mutableStateOf<String?>(null) }
+
+    fun applyTo(id: Int, name: String, st: WidgetStyle) {
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                Store.save(app, id, st)   // the old look goes into Earlier versions
+                WidgetUpdater.update(app, id)
+            }
+            onChanged()
+            Toast.makeText(ctx, "Applied $name. Earlier versions in the widget's editor brings the old look back.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** One widget: apply now. Several: ask which. None: add a widget that starts with it. */
+    fun use(name: String, st: WidgetStyle) {
+        val now = WidgetUpdater.allIds(app).toList()
+        when (now.size) {
+            0 -> {
+                Store.setPending(app, st)
+                pin(ctx, ClockDateWidget::class.java)
+            }
+            1 -> applyTo(now[0], name, st)
+            else -> choosing = name to st
+        }
+    }
+
+    var exportName by remember { mutableStateOf("") }
+    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val st = Layouts.get(app, exportName)
+        if (uri != null && st != null) scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { Layouts.export(app, exportName, st, uri) } }
+            Toast.makeText(ctx, if (r.isSuccess) "Exported $exportName" else (r.exceptionOrNull()?.message ?: "Couldn't export"), Toast.LENGTH_SHORT).show()
+        }
+    }
+    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) scope.launch {
+            val results = withContext(Dispatchers.IO) { uris.map { u -> runCatching { Layouts.import(app, u, "Imported layout") } } }
+            val ok = results.mapNotNull { it.getOrNull() }
+            val bad = results.mapNotNull { it.exceptionOrNull()?.message }.distinct()
+            onChanged()
+            if (bad.isNotEmpty()) Toast.makeText(ctx, bad.joinToString(" "), Toast.LENGTH_LONG).show()
+            when {
+                ok.size == 1 -> Layouts.get(app, ok[0])?.let { use(ok[0], it) }
+                ok.size > 1 -> Toast.makeText(ctx, "Added ${ok.size} layouts to your library", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    choosing?.let { (name, st) ->
+        AlertDialog(
+            onDismissRequest = { choosing = null },
+            title = { Text("Apply $name to which widget?") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    ids.forEach { id ->
+                        WidgetCard(id, refresh, onClick = { choosing = null; applyTo(id, name, st) })
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { choosing = null }) { Text("Keep it in the library") } },
+        )
+    }
+    renaming?.let { n ->
+        var to by remember(n) { mutableStateOf(n) }
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text("Rename layout") },
+            text = { OutlinedTextField(value = to, onValueChange = { to = it.take(60) }, singleLine = true) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val t = to.trim()
+                    if (t.isNotEmpty() && t != n) Layouts.rename(app, n, if (t in Layouts.names(app)) Layouts.freeName(app, t) else t)
+                    renaming = null; onChanged()
+                }, enabled = to.isNotBlank()) { Text("Rename") }
+            },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } },
+        )
+    }
+    deleting?.let { n ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Delete layout $n?") },
+            text = { Text("Widgets that use it keep their look.") },
+            confirmButton = { TextButton(onClick = { Layouts.delete(app, n); deleting = null; onChanged() }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
+        )
+    }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -135,6 +232,14 @@ fun HomeScreen(refresh: Int, onFonts: () -> Unit) {
                         OutlinedButton(onClick = { pin(ctx, DateWidget::class.java) }) { Text("Date") }
                     }
                     Hint("Or long-press your home screen, open Widgets and find Typeclock. On Android 12 and newer you can also long-press a placed widget and tap its pencil to restyle it.")
+                    Button(onClick = { importer.launch(arrayOf("*/*")) }, modifier = Modifier.padding(top = 10.dp)) { Text("Import layout") }
+                    Hint(
+                        when (ids.size) {
+                            0 -> "Pick a .typeclock file and a widget with that look goes on your home screen."
+                            1 -> "Pick a .typeclock file and your widget takes its look straight away."
+                            else -> "Pick a .typeclock file, then the widget to give it to."
+                        },
+                    )
                 }
             }
             if (Build.VERSION.SDK_INT >= 31 && !Ticker.canExact(ctx)) {
@@ -152,7 +257,27 @@ fun HomeScreen(refresh: Int, onFonts: () -> Unit) {
                     }
                 }
             }
-            items(ids) { id -> WidgetCard(id, refresh) }
+            items(ids) { id ->
+                WidgetCard(id, refresh, onClick = {
+                    ctx.startActivity(Intent(ctx, EditorActivity::class.java).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
+                })
+            }
+            item {
+                Text(
+                    if (layouts.isEmpty()) "Layout library: empty. Save one from a widget's editor, or import a file." else "Layout library",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 2.dp),
+                )
+            }
+            items(layouts, key = { it }) { n ->
+                LayoutCard(
+                    n, refresh,
+                    onApply = { Layouts.get(app, n)?.let { use(n, it) } },
+                    onExport = { exportName = n; exporter.launch(n.replace(Regex("[^A-Za-z0-9 ._()-]"), "_") + ".typeclock") },
+                    onRename = { renaming = n },
+                    onDelete = { deleting = n },
+                )
+            }
             item {
                 Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
                     Column(Modifier.padding(16.dp)) {
@@ -170,7 +295,7 @@ fun HomeScreen(refresh: Int, onFonts: () -> Unit) {
 }
 
 @Composable
-private fun WidgetCard(id: Int, refresh: Int) {
+private fun WidgetCard(id: Int, refresh: Int, onClick: () -> Unit) {
     val ctx = LocalContext.current
     val app = ctx.applicationContext
     val density = LocalDensity.current.density
@@ -184,9 +309,7 @@ private fun WidgetCard(id: Int, refresh: Int) {
         }
     }
     Card(
-        onClick = {
-            ctx.startActivity(Intent(ctx, EditorActivity::class.java).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
-        },
+        onClick = onClick,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
         Column(Modifier.padding(12.dp)) {
@@ -271,5 +394,37 @@ fun FontsScreen(onBack: () -> Unit) {
             },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
         )
+    }
+}
+
+/** A saved layout with a real render of it (its own fonts included) and what can be done with it. */
+@Composable
+private fun LayoutCard(name: String, refresh: Int, onApply: () -> Unit, onExport: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit) {
+    val app = LocalContext.current.applicationContext
+    val density = LocalDensity.current.density
+    val bmp by produceState<Bitmap?>(null, name, refresh) {
+        value = withContext(Dispatchers.Default) {
+            runCatching {
+                val st = Layouts.get(app, name) ?: return@runCatching null
+                Renderer.render(app, st, ZonedDateTime.now(), (320 * density).roundToInt(), (160 * density).roundToInt(), density)
+            }.getOrNull()
+        }
+    }
+    Card(onClick = onApply, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+        Column(Modifier.padding(12.dp)) {
+            Text(name, style = MaterialTheme.typography.titleSmall)
+            Box(
+                Modifier.fillMaxWidth().padding(top = 8.dp).height(140.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF1B2430)),
+                contentAlignment = Alignment.Center,
+            ) {
+                bmp?.let { Image(it.asImageBitmap(), "Preview of $name", Modifier.fillMaxSize().padding(8.dp), contentScale = ContentScale.Fit) }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = onApply) { Text("Apply") }
+                TextButton(onClick = onExport) { Text("Export") }
+                TextButton(onClick = onRename) { Text("Rename") }
+                TextButton(onClick = onDelete) { Text("Delete") }
+            }
+        }
     }
 }
