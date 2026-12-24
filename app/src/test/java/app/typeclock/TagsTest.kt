@@ -76,7 +76,8 @@ class TagsTest {
         val st0 = ClockSection.copy(text = "{time:HH}{m}{time:mm}{/m}", size = 60f, weight = 200, letterSpacing = 0.2f)
         val bold = st0.copy(tags = listOf(TagStyle("m", set("weight" to 900, "size" to 90, "letterSpacing" to 0.4, "slant" to 0.3, "strokeWidth" to 4, "strokeColor" to Color.RED, "shadowRadius" to 8, "shadowColor" to Color.BLACK))))
         val t = at(20, 17)
-        val bp = Renderer.measure(c, st0, Renderer.textOf(st0, t, snap), 2f)!!
+        val plain = st0.copy(text = "{time:HH}{time:mm}")
+        val bp = Renderer.measure(c, plain, Renderer.textOf(plain, t, snap), 2f)!!
         val bb = Renderer.measure(c, bold, Renderer.textOf(bold, t, snap), 2f)!!
         val dbg = ("plain ${bp.inkW}x${bp.inkH} bold ${bb.inkW}x${bb.inkH} lines=${bb.lines} runs=${bb.runs?.map { l -> l.map { "${it.start}-${it.end}:${it.look}" } }} looks=${bb.looks.map { "${it.s.size}/${it.s.weight}/${it.paint.textSize}" }}")
         assertTrue("wider with the bigger tag: $dbg", bb.inkW > bp.inkW + 20f)
