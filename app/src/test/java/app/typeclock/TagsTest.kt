@@ -78,8 +78,8 @@ class TagsTest {
         val t = at(20, 17)
         val bp = Renderer.measure(c, st0, Renderer.textOf(st0, t, snap), 2f)!!
         val bb = Renderer.measure(c, bold, Renderer.textOf(bold, t, snap), 2f)!!
-        println("TAGDEBUG plain ${bp.inkW}x${bp.inkH} bold ${bb.inkW}x${bb.inkH} lines=${bb.lines} runs=${bb.runs?.map { l -> l.map { "${it.start}-${it.end}:${it.look}" } }} looks=${bb.looks.map { "${it.s.size}/${it.s.weight}/${it.paint.textSize}" }}")
-        assertTrue("wider with the bigger tag", bb.inkW > bp.inkW + 20f)
+        val dbg = ("plain ${bp.inkW}x${bp.inkH} bold ${bb.inkW}x${bb.inkH} lines=${bb.lines} runs=${bb.runs?.map { l -> l.map { "${it.start}-${it.end}:${it.look}" } }} looks=${bb.looks.map { "${it.s.size}/${it.s.weight}/${it.paint.textSize}" }}")
+        assertTrue("wider with the bigger tag: $dbg", bb.inkW > bp.inkW + 20f)
         assertTrue("taller with the bigger tag", bb.inkH > bp.inkH + 20f)
         assertTrue("room for the outline and shadow", bb.padR >= 8f * 2f)
         // drawn at any size, nothing touches the widget's edges
