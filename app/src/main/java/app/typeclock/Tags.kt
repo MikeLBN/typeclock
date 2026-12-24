@@ -109,5 +109,5 @@ object Tags {
 
     /** The section's text right now, with its tags marked. */
     fun render(s: ElementStyle, now: ZonedDateTime, snap: () -> DeviceSnapshot, case: TextCase = s.textCase): String? =
-        Template.render(s.text, "", case, now, snap, s.tags.map { it.name }, s.tags.map { caseOf(it) })
+        Template.render(s.text, "", case, now, s.tags.map { it.name }, s.tags.map { caseOf(it) }, snap)
 }

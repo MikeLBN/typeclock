@@ -171,8 +171,9 @@ object Template {
      * them are empty, so "Alarm {alarm}" disappears when no alarm is set.
      */
     fun render(
-        t: String, localeTag: String, case: TextCase, now: ZonedDateTime, snap: () -> DeviceSnapshot,
+        t: String, localeTag: String, case: TextCase, now: ZonedDateTime,
         tags: List<String> = emptyList(), tagCases: List<TextCase?> = emptyList(),
+        snap: () -> DeviceSnapshot,
     ): String? {
         val loc = Formats.locale(localeTag)
         var vars = 0
