@@ -84,12 +84,17 @@ class TagsTest {
         assertTrue("taller with the bigger tag", bb.inkH > bp.inkH + 20f)
         assertTrue("room for the outline and shadow", bb.padR >= 8f * 2f)
         // drawn at any size, nothing touches the widget's edges
+        // the same look on a whole section, without tags, for comparison
+        val whole = st0.copy(text = "{time:HH}{time:mm}", size = 90f, weight = 900, letterSpacing = 0.4f, slant = 0.3f, strokeWidth = 4f, strokeColor = Color.RED, shadowRadius = 8f, shadowColor = Color.BLACK)
+        fun edges(sec: ElementStyle, w: Int, h: Int): String {
+            val img = Renderer.render(c, WidgetStyle(sections = listOf(sec), layout = LayoutStyle(padding = 0f), v = 2), t, w, h, 2f)
+            var l = 0; var r = 0; var tp = 0; var bt = 0
+            for (y in 0 until h) { if (Color.alpha(img.getPixel(0, y)) > 0) l++; if (Color.alpha(img.getPixel(w - 1, y)) > 0) r++ }
+            for (x in 0 until w) { if (Color.alpha(img.getPixel(x, 0)) > 0) tp++; if (Color.alpha(img.getPixel(x, h - 1)) > 0) bt++ }
+            return if (l + r + tp + bt == 0) "" else "left $l right $r top $tp bottom $bt"
+        }
         for ((w, h) in listOf(500 to 200, 300 to 300, 900 to 160)) {
-            val img = Renderer.render(c, WidgetStyle(sections = listOf(bold), layout = LayoutStyle(padding = 0f), v = 2), t, w, h, 2f)
-            var edge = 0
-            for (y in 0 until h) { if (Color.alpha(img.getPixel(0, y)) > 0) edge++; if (Color.alpha(img.getPixel(w - 1, y)) > 0) edge++ }
-            for (x in 0 until w) { if (Color.alpha(img.getPixel(x, 0)) > 0) edge++; if (Color.alpha(img.getPixel(x, h - 1)) > 0) edge++ }
-            assertEquals("ink at the edges at $w×$h", 0, edge)
+            assertEquals("ink at the edges at $w×$h (whole section: ${edges(whole, w, h)})", "", edges(bold, w, h))
         }
     }
 
