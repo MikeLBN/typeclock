@@ -3,7 +3,9 @@ package app.typeclock
 import android.content.Context
 import android.net.Uri
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -52,15 +54,24 @@ object Layouts {
         return "$base ($n)"
     }
 
-    private fun fontFiles(c: Context, s: WidgetStyle): List<File> =
-        (s.sections + s.clock + s.date).map { it.font }.distinct().mapNotNull { Fonts.file(c, it) }
+    /** Every font a layout uses: each section's and each of its tags'. */
+    fun fontRefs(s: WidgetStyle): List<String> =
+        (s.sections + s.clock + s.date).flatMap { x -> listOf(x.font) + x.tags.mapNotNull { Tags.fontOf(it) } }.distinct()
+
+    private fun fontFiles(c: Context, s: WidgetStyle): List<File> = fontRefs(s).mapNotNull { Fonts.file(c, it) }
 
     /** Writes the layout and the imported fonts it uses into one zip file. */
     /** Records, for each imported font, the phone font to use where that font isn't installed. */
-    fun withFallbacks(c: Context, s: WidgetStyle): WidgetStyle = s.copy(sections = s.sections.map { x ->
-        if (x.font.startsWith("file:") && x.fallbackFont == null && !Fonts.missing(c, x.font)) {
-            x.copy(fallbackFont = Fonts.fallbackFor(Fonts.info(c, x.font, x.ttcIndex)))
-        } else x
+    fun withFallbacks(c: Context, s: WidgetStyle): WidgetStyle = s.copy(sections = s.sections.map { x0 ->
+        val x = if (x0.font.startsWith("file:") && x0.fallbackFont == null && !Fonts.missing(c, x0.font)) {
+            x0.copy(fallbackFont = Fonts.fallbackFor(Fonts.info(c, x0.font, x0.ttcIndex)))
+        } else x0
+        x.copy(tags = x.tags.map { t ->
+            val f = Tags.fontOf(t)
+            if (f != null && f.startsWith("file:") && t.set["fallbackFont"].let { it == null || it is JsonNull } && !Fonts.missing(c, f)) {
+                t.copy(set = JsonObject(t.set + ("fallbackFont" to JsonPrimitive(Fonts.fallbackFor(Fonts.info(c, f, Tags.ttcOf(t)))))))
+            } else t
+        })
     })
 
     fun export(c: Context, name: String, s0: WidgetStyle, uri: Uri, includeFonts: Boolean = true) {
@@ -160,7 +171,10 @@ object Layouts {
             Fonts.forget("file:" + target.name)
         }
         if (renamed.isNotEmpty()) {
-            style = style.copy(sections = style.sections.map { s -> renamed[s.font]?.let { s.copy(font = it) } ?: s })
+            style = style.copy(sections = style.sections.map { s0 ->
+                val s = renamed[s0.font]?.let { s0.copy(font = it) } ?: s0
+                s.copy(tags = s.tags.map { t -> Tags.fontOf(t)?.let { renamed[it] }?.let { t.copy(set = JsonObject(t.set + ("font" to JsonPrimitive(it)))) } ?: t })
+            })
         }
         val name = freeName(c, h["name"]?.jsonPrimitive?.content ?: fallbackName)
         put(c, name, style)

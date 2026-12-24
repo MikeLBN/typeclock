@@ -123,8 +123,17 @@ object Template {
     /** Marks where accented text starts and ends inside rendered text; noncharacters, never real text. */
     const val ACCENT_ON = '\uFDD0'
     const val ACCENT_OFF = '\uFDD1'
+    /** A tag starts (TAG_OPEN, its number, TAG_END) or ends (TAG_CLOSE, its number, TAG_END). */
+    const val TAG_OPEN = '\uFDD2'
+    const val TAG_CLOSE = '\uFDD3'
+    const val TAG_END = '\uFDD4'
+    private val MARKS = Regex("[\uFDD2\uFDD3][0-9]*\uFDD4|[\uFDD0\uFDD1]")
 
-    fun plain(t: String): String = t.replace(ACCENT_ON.toString(), "").replace(ACCENT_OFF.toString(), "")
+    fun plain(t: String): String = t.replace(MARKS, "")
+
+    /** True when the text uses {name} or {/name}. */
+    fun mentions(t: String, name: String): Boolean =
+        parse(Formats.unescape(t)).any { it is Var && it.arg == null && (it.name == name || it.name == "/$name") }
 
     sealed interface Part
     data class Lit(val text: String) : Part
@@ -161,33 +170,57 @@ object Template {
      * The text to draw, or null to hide the section: a section with variables hides while all of
      * them are empty, so "Alarm {alarm}" disappears when no alarm is set.
      */
-    fun render(t: String, localeTag: String, case: TextCase, now: ZonedDateTime, snap: () -> DeviceSnapshot): String? {
+    fun render(
+        t: String, localeTag: String, case: TextCase, now: ZonedDateTime, snap: () -> DeviceSnapshot,
+        tags: List<String> = emptyList(), tagCases: List<TextCase?> = emptyList(),
+    ): String? {
         val loc = Formats.locale(localeTag)
         var vars = 0
         var filled = 0
         val sb = StringBuilder()
+        val open = ArrayList<Int>()   // tags open here, for letter case
+        val text = StringBuilder()    // text since the last mark, cased when the next mark comes
+        fun flush() {
+            if (text.isEmpty()) return
+            val c = open.asReversed().firstNotNullOfOrNull { tagCases.getOrNull(it) } ?: case
+            val prev = plain(sb.toString()).lastOrNull()
+            val piece = text.toString()
+            // Title case starts words, so a piece that starts inside a word isn't capitalized
+            sb.append(if (c == TextCase.TITLE && prev != null && prev != ' ' && prev != '\n') Formats.cased("a$piece", c, loc).drop(1) else Formats.cased(piece, c, loc))
+            text.clear()
+        }
         for (p in parse(Formats.unescape(t))) when (p) {
-            is Lit -> sb.append(p.text)
-            is Var -> if (p.name == "accent" && p.arg == null) sb.append(ACCENT_ON)
-            else if (p.name == "/accent" && p.arg == null) sb.append(ACCENT_OFF)
-            else {
-                vars++
-                val v = Variables.value(p.name, p.arg, now, loc, snap)
+            is Lit -> text.append(p.text)
+            is Var -> {
+                val tag = if (p.arg == null) tags.indexOf(p.name.removePrefix("/")) else -1
                 when {
-                    v == null -> { filled++; sb.append("{").append(p.name).append("?}") }
-                    v.isNotEmpty() -> { filled++; sb.append(v) }
+                    tag >= 0 && !p.name.startsWith("/") -> { flush(); sb.append(TAG_OPEN).append(tag).append(TAG_END); open += tag }
+                    tag >= 0 -> { flush(); sb.append(TAG_CLOSE).append(tag).append(TAG_END); open.lastIndexOf(tag).takeIf { it >= 0 }?.let { open.removeAt(it) } }
+                    p.name == "accent" && p.arg == null -> { flush(); sb.append(ACCENT_ON) }
+                    p.name == "/accent" && p.arg == null -> { flush(); sb.append(ACCENT_OFF) }
+                    else -> {
+                        vars++
+                        val v = Variables.value(p.name, p.arg, now, loc, snap)
+                        when {
+                            v == null -> { filled++; text.append("{").append(p.name).append("?}") }
+                            v.isNotEmpty() -> { filled++; text.append(v) }
+                        }
+                    }
                 }
             }
         }
+        flush()
         if (vars > 0 && filled == 0) return null
-        return Formats.cased(sb.toString(), case, loc)
+        return sb.toString()
     }
 
     /** null when the text is fine, otherwise a short reason. */
-    fun error(t: String): String? {
+    fun error(t: String, tags: List<String> = emptyList()): String? {
         for (p in parse(Formats.unescape(t))) {
             if (p !is Var) continue
             if (p.name == "accent" || p.name == "/accent") continue
+            if (p.arg == null && p.name.removePrefix("/") in tags) continue
+            if (p.name.startsWith("/")) return "There's no tag called {${p.name.drop(1)}}"
             if (!Variables.known(p.name)) return "There's no variable called {${p.name}}"
             if ((p.name == "time" || p.name == "date" || p.name == "alarm") && !p.arg.isNullOrBlank()) {
                 Formats.error(p.arg)?.let { return "{${p.name}}: $it" }

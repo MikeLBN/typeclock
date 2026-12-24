@@ -499,8 +499,24 @@ fun ElementEditor(
     onDelete: () -> Unit,
 ) {
     val ctx = LocalContext.current
-    val info = remember(s.font, s.ttcIndex, fontsVersion) { Fonts.info(ctx, s.font, s.ttcIndex) }
-    var picking by remember { mutableStateOf(false) }
+    var styling by remember(index) { mutableStateOf<String?>(null) }
+    var renaming by remember(index) { mutableStateOf<String?>(null) }
+    var tagMenu by remember { mutableStateOf(false) }
+    val stylingNow = styling?.takeIf { it in Tags.listed(s) }
+    if (stylingNow != null) {
+        // a tag's look: the same letter settings as the section, starting from the section's values
+        Section("Tag {$stylingNow}", initiallyOpen = true) {
+            Hint("For text between {$stylingNow} and {/$stylingNow}. Settings you don't change follow the section.")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Button(onClick = { styling = null }) { Text("Done") }
+                TextButton(onClick = { onChange(Tags.withLook(s, stylingNow, s)) }) { Text("Match the section") }
+            }
+        }
+        TextStyleSections(Tags.look(s, stylingNow), tag = true, fontsVersion = fontsVersion, onImport = onImport) {
+            onChange(Tags.withLook(s, stylingNow, it))
+        }
+        return
+    }
     var showHelp by remember { mutableStateOf(false) }
     var showVars by remember { mutableStateOf(false) }
     var showSymbols by remember { mutableStateOf(false) }
@@ -577,14 +593,16 @@ fun ElementEditor(
             onChange(s.copy(text = t))
         }
         // A picked symbol goes in exactly as it is; a brace is doubled so it shows as a brace.
-        // Wraps the selected text in {accent}…{/accent}, or adds an empty pair at the cursor.
-        fun accent() {
+        // Wraps the selected text in {name}…{/name}, or adds an empty pair at the cursor.
+        fun wrap(name: String, base: ElementStyle = s) {
             val cur = if (field.text == s.text) field else TextFieldValue(s.text, TextRange(s.text.length))
             val a = cur.selection.min.coerceIn(0, cur.text.length)
             val z = cur.selection.max.coerceIn(0, cur.text.length)
-            val t = cur.text.substring(0, a) + "{accent}" + cur.text.substring(a, z) + "{/accent}" + cur.text.substring(z)
-            field = TextFieldValue(t, if (a == z) TextRange(a + 8) else TextRange(a, z + 17))
-            onChange(s.copy(text = t))
+            val on = "{$name}"
+            val off = "{/$name}"
+            val t = cur.text.substring(0, a) + on + cur.text.substring(a, z) + off + cur.text.substring(z)
+            field = TextFieldValue(t, if (a == z) TextRange(a + on.length) else TextRange(a, z + on.length + off.length))
+            onChange(base.copy(text = t))
         }
         fun insertSymbol(cp: Int) {
             val ch = String(Character.toChars(cp)).let { if (it == "{" || it == "}") it + it else it }
@@ -594,8 +612,8 @@ fun ElementEditor(
             field = TextFieldValue(t, TextRange(at + ch.length))
             onChange(s.copy(text = t))
         }
-        val err = remember(s.text) { Template.error(s.text) }
-        val shows = Template.render(s.text, "", s.textCase, now, snap)
+        val err = remember(s.text, s.tags) { Template.error(s.text, s.tags.map { it.name }) }
+        val shows = Tags.render(s, now, snap)
         OutlinedTextField(
             value = field,
             onValueChange = { field = it; if (it.text != s.text) onChange(s.copy(text = it.text)) },
@@ -623,7 +641,20 @@ fun ElementEditor(
         Row {
             TextButton(onClick = { showVars = !showVars }) { Text(if (showVars) "Hide variables" else "Insert a variable") }
             TextButton(onClick = { showSymbols = true }) { Text("Symbols") }
-            TextButton(onClick = { accent() }) { Text("Accent") }
+            Box {
+                TextButton(onClick = { tagMenu = true }) { Text("Tag") }
+                DropdownMenu(expanded = tagMenu, onDismissRequest = { tagMenu = false }) {
+                    Tags.listed(s).forEach { name ->
+                        DropdownMenuItem(text = { Text("{$name}") }, onClick = { tagMenu = false; wrap(name) })
+                    }
+                    DropdownMenuItem(text = { Text("New tag") }, onClick = {
+                        tagMenu = false
+                        val n = Tags.freeName(s)
+                        wrap(n, s.copy(tags = s.tags + TagStyle(n)))
+                        styling = n
+                    })
+                }
+            }
         }
         if (showSymbols) {
             SymbolPicker(s.font, s.ttcIndex, fontsVersion, onPick = { insertSymbol(it) }, onDismiss = { showSymbols = false })
@@ -638,122 +669,38 @@ fun ElementEditor(
         }
     }
 
-    Section("Font", initiallyOpen = true) {
-        val family = remember(s.font, s.ttcIndex, fontsVersion) { FontFamily(Fonts.base(ctx, s.font, s.ttcIndex)) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(Fonts.label(ctx, s.font, s.ttcIndex), style = MaterialTheme.typography.bodySmall)
-                if (Fonts.missing(ctx, s.font)) {
-                    Hint("Not on this phone yet. Showing " + Fonts.label(ctx, s.fallbackFont ?: "sys:sans-serif") + " until you import " + s.font.removePrefix("file:") + ".")
-                }
-                Text("12:45 Wed", fontFamily = family, fontSize = 26.sp, maxLines = 1)
-            }
-            Button(onClick = { picking = true }) { Text("Change") }
-        }
-        val faces = info?.faceCount ?: 1
-        if (faces > 1) {
-            ValueSlider("Face in this collection", s.ttcIndex.toFloat(), 0f..(faces - 1).toFloat(), steps = (faces - 2).coerceAtLeast(0), decimals = 0,
-                onChange = { onChange(s.copy(ttcIndex = it.roundToInt(), axes = emptyMap())) })
-        }
-        ValueSlider("Size", s.size, 4f..240f, unit = " dp", decimals = 0,
-            onChange = { onChange(s.copy(size = it)) })
-        val wAxis = info?.axes?.firstOrNull { it.tag == "wght" && it.max > it.min }
-        if (wAxis != null) {
-            ValueSlider("Weight (variable)", s.weight.toFloat(), wAxis.min..wAxis.max, decimals = 0, default = wAxis.default,
-                onChange = { onChange(s.copy(weight = it.roundToInt())) })
-        } else {
-            ValueSlider("Weight", s.weight.toFloat(), 100f..900f, steps = 7, decimals = 0, default = 400f,
-                onChange = { onChange(s.copy(weight = it.roundToInt())) })
-        }
-        StretchControls(s, info, fontsVersion, onChange)
-        val hasItal = info?.axes?.any { it.tag == "ital" } == true
-        SwitchRow("Italic", s.italic, if (hasItal) "Uses the font's italic axis" else "Uses the italic style if the font has one, otherwise leans the letters") {
-            onChange(s.copy(italic = it))
-        }
-        SwitchRow("Fake bold", s.fakeBold, "Thickens any font, even one without a bold") { onChange(s.copy(fakeBold = it)) }
-    }
+    TextStyleSections(s, tag = false, fontsVersion = fontsVersion, onImport = onImport, onChange = onChange)
 
-    Section("Variable axes") {
-        val axes = info?.axes.orEmpty().filter { it.tag != "wght" && it.tag != "ital" && it.tag != "wdth" }
-        if (info?.axes.orEmpty().any { it.tag == "wdth" }) {
-            Hint("Weight, Italic and Stretch in the Font section drive this font's wght, ital and wdth axes.")
-        }
-        if (info?.axes.isNullOrEmpty()) {
-            Hint("This font has no variable axes. Variable fonts (for example Roboto Flex, Recursive or Inter) get a slider for each axis here. You can still set an axis by its tag below.")
-        }
-        axes.forEach { a ->
-            val range = if (a.max > a.min) a.min..a.max else a.min..(a.min + 1f)
-            ValueSlider(
-                "${a.name} (${a.tag})" + if (a.hidden) " · hidden" else "",
-                s.axes[a.tag] ?: a.default, range,
-                default = a.default,
-                decimals = if (a.max - a.min > 20f) 0 else 2,
-                onChange = { onChange(s.copy(axes = s.axes + (a.tag to it))) },
-            )
-        }
-        val known = info?.axes.orEmpty().map { it.tag }.toSet()
-        s.axes.filterKeys { it !in known }.forEach { (tag, v) ->
+    Section("Tags", initiallyOpen = Tags.listed(s).isNotEmpty()) {
+        Hint("Give part of the text its own font, size, color or any other look. Select text, tap Tag, and pick one. Typing {name}…{/name} works too.")
+        Tags.listed(s).forEach { name ->
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("'$tag' ${fmtNum(v, 2)}", Modifier.weight(1f), fontFamily = FontFamily.Monospace)
-                TextButton(onClick = { onChange(s.copy(axes = s.axes - tag)) }) { Text("Remove") }
+                Text("{$name}", Modifier.weight(1f), fontFamily = FontFamily.Monospace)
+                TextButton(onClick = { styling = name }) { Text("Style") }
+                TextButton(onClick = { renaming = name }) { Text("Rename") }
+                TextButton(onClick = { onChange(Tags.delete(s, name)) }) { Text("Delete") }
             }
         }
-        AddPair("opsz", "36", "Add") { tag, v -> onChange(s.copy(axes = s.axes + (tag to v))) }
+        OutlinedButton(onClick = { val n = Tags.freeName(s); onChange(s.copy(tags = s.tags + TagStyle(n))); styling = n }) { Text("Add a tag") }
     }
-
-    Section("Spacing and shape") {
-        ValueSlider("Letter spacing", s.letterSpacing, -0.3f..1f, decimals = 2, unit = " em", default = 0f,
-            onChange = { onChange(s.copy(letterSpacing = it)) })
-        ValueSlider("Line height (for formats with a new line)", s.lineHeight, 0.4f..2.5f, decimals = 2, unit = "×", default = 1f,
-            onChange = { onChange(s.copy(lineHeight = it)) })
-        ValueSlider("Slant", s.slant, -1f..1f, decimals = 2, default = 0f,
-            onChange = { onChange(s.copy(slant = it)) })
-        Choice(
-            "Size the section by",
-            listOf(BoxMode.FONT to "Font spacing", BoxMode.LETTERS to "The letters", BoxMode.LINE to "Full line height"),
-            s.box,
-        ) { onChange(s.copy(boxMode = it)) }
-        Hint(
-            when (s.box) {
-                BoxMode.FONT -> "Uses the font's own spacing, so sections next to each other read like one string and stay put as the digits change."
-                BoxMode.LETTERS -> "Hugs the drawn letters, so the space around it changes with the text (an 11 is narrower than a 20)."
-                BoxMode.LINE -> "Uses the font's full line height and its spacing."
+    renaming?.let { old ->
+        var v by remember(old) { mutableStateOf(old) }
+        val err = if (v == old) null else Tags.nameError(s, v, old)
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text("Rename {$old}") },
+            text = {
+                OutlinedTextField(
+                    value = v,
+                    onValueChange = { v = it.trim().lowercase() },
+                    singleLine = true,
+                    isError = err != null,
+                    supportingText = { Text(err ?: "The text's {$old} and {/$old} change too.") },
+                )
             },
+            confirmButton = { TextButton(enabled = err == null, onClick = { if (v != old) onChange(Tags.rename(s, old, v)); renaming = null }) { Text("Rename") } },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } },
         )
-    }
-
-    Section("Accent") {
-        Hint("Text between {accent} and {/accent} (select it and tap Accent) gets its own color and opacity, in the same line as the rest, like minutes a little lighter than the hours.")
-        ValueSlider("Opacity", s.accentOpacity, 0f..1f, decimals = 2, default = 0.5f, onChange = { onChange(s.copy(accentOpacity = it)) })
-        SwitchRow("Own color", s.accentColor != null, "Off: the section's own color or gradient") {
-            onChange(s.copy(accentColor = if (it) s.color else null))
-        }
-        s.accentColor?.let { ac -> ColorRow("Color", ac) { onChange(s.copy(accentColor = it)) } }
-    }
-
-    Section("Color") {
-        SwitchRow("Fill the letters", s.fillEnabled, "Off with an outline gives hollow letters") { onChange(s.copy(fillEnabled = it)) }
-        Choice(null, listOf(FillMode.SOLID to "Solid", FillMode.GRADIENT to "Gradient"), s.fillMode) { onChange(s.copy(fillMode = it)) }
-        ColorRow(if (s.fillMode == FillMode.GRADIENT) "First color" else "Color", s.color) { onChange(s.copy(color = it)) }
-        if (s.fillMode == FillMode.GRADIENT) {
-            ColorRow("Second color", s.color2) { onChange(s.copy(color2 = it)) }
-            ValueSlider("Angle (0° left to right, 90° top to bottom)", s.gradientAngle, 0f..360f, decimals = 0, unit = "°", default = 90f,
-                onChange = { onChange(s.copy(gradientAngle = it)) })
-        }
-        ValueSlider("Opacity", s.opacity, 0f..1f, decimals = 2, default = 1f, onChange = { onChange(s.copy(opacity = it)) })
-    }
-
-    Section("Outline") {
-        ValueSlider("Width", s.strokeWidth, 0f..20f, decimals = 1, unit = " dp", default = 0f, onChange = { onChange(s.copy(strokeWidth = it)) })
-        ColorRow("Color", s.strokeColor) { onChange(s.copy(strokeColor = it)) }
-    }
-
-    Section("Shadow and glow") {
-        Hint("A blur with no offset gives a glow.")
-        ValueSlider("Blur", s.shadowRadius, 0f..25f, decimals = 1, unit = " dp", default = 0f, onChange = { onChange(s.copy(shadowRadius = it)) })
-        ValueSlider("Move right", s.shadowDx, -30f..30f, decimals = 1, unit = " dp", default = 0f, onChange = { onChange(s.copy(shadowDx = it)) })
-        ValueSlider("Move down", s.shadowDy, -30f..30f, decimals = 1, unit = " dp", default = 0f, onChange = { onChange(s.copy(shadowDy = it)) })
-        ColorRow("Color", s.shadowColor) { onChange(s.copy(shadowColor = it)) }
     }
 
     Section("Background") {
@@ -784,12 +731,138 @@ fun ElementEditor(
         ValueSlider("Nudge down", s.offsetY, -300f..300f, decimals = 0, unit = " dp", default = 0f, onChange = { onChange(s.copy(offsetY = it)) })
     }
 
+}
+
+/**
+ * Every setting for how letters look. A section shows them for its own text; a tag shows the same
+ * controls, starting from the section's values, for its part of the text.
+ */
+@Composable
+private fun TextStyleSections(t: ElementStyle, tag: Boolean, fontsVersion: Int, onImport: () -> Unit, onChange: (ElementStyle) -> Unit) {
+    val ctx = LocalContext.current
+    val info = remember(t.font, t.ttcIndex, fontsVersion) { Fonts.info(ctx, t.font, t.ttcIndex) }
+    var picking by remember { mutableStateOf(false) }
+    Section("Font", initiallyOpen = true) {
+        val family = remember(t.font, t.ttcIndex, fontsVersion) { FontFamily(Fonts.base(ctx, t.font, t.ttcIndex)) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(Fonts.label(ctx, t.font, t.ttcIndex), style = MaterialTheme.typography.bodySmall)
+                if (Fonts.missing(ctx, t.font)) {
+                    Hint("Not on this phone yet. Showing " + Fonts.label(ctx, t.fallbackFont ?: "sys:sans-serif") + " until you import " + t.font.removePrefix("file:") + ".")
+                }
+                Text("12:45 Wed", fontFamily = family, fontSize = 26.sp, maxLines = 1)
+            }
+            Button(onClick = { picking = true }) { Text("Change") }
+        }
+        val faces = info?.faceCount ?: 1
+        if (faces > 1) {
+            ValueSlider("Face in this collection", t.ttcIndex.toFloat(), 0f..(faces - 1).toFloat(), steps = (faces - 2).coerceAtLeast(0), decimals = 0,
+                onChange = { onChange(t.copy(ttcIndex = it.roundToInt(), axes = emptyMap())) })
+        }
+        ValueSlider("Size", t.size, 4f..240f, unit = " dp", decimals = 0,
+            onChange = { onChange(t.copy(size = it)) })
+        val wAxis = info?.axes?.firstOrNull { it.tag == "wght" && it.max > it.min }
+        if (wAxis != null) {
+            ValueSlider("Weight (variable)", t.weight.toFloat(), wAxis.min..wAxis.max, decimals = 0, default = wAxis.default,
+                onChange = { onChange(t.copy(weight = it.roundToInt())) })
+        } else {
+            ValueSlider("Weight", t.weight.toFloat(), 100f..900f, steps = 7, decimals = 0, default = 400f,
+                onChange = { onChange(t.copy(weight = it.roundToInt())) })
+        }
+        StretchControls(t, info, fontsVersion, onChange)
+        val hasItal = info?.axes?.any { it.tag == "ital" } == true
+        SwitchRow("Italic", t.italic, if (hasItal) "Uses the font's italic axis" else "Uses the italic style if the font has one, otherwise leans the letters") {
+            onChange(t.copy(italic = it))
+        }
+        SwitchRow("Fake bold", t.fakeBold, "Thickens any font, even one without a bold") { onChange(t.copy(fakeBold = it)) }
+    }
+
+    Section("Variable axes") {
+        val axes = info?.axes.orEmpty().filter { it.tag != "wght" && it.tag != "ital" && it.tag != "wdth" }
+        if (info?.axes.orEmpty().any { it.tag == "wdth" }) {
+            Hint("Weight, Italic and Stretch in the Font section drive this font's wght, ital and wdth axes.")
+        }
+        if (info?.axes.isNullOrEmpty()) {
+            Hint("This font has no variable axes. Variable fonts (for example Roboto Flex, Recursive or Inter) get a slider for each axis here. You can still set an axis by its tag below.")
+        }
+        axes.forEach { a ->
+            val range = if (a.max > a.min) a.min..a.max else a.min..(a.min + 1f)
+            ValueSlider(
+                "${a.name} (${a.tag})" + if (a.hidden) " · hidden" else "",
+                t.axes[a.tag] ?: a.default, range,
+                default = a.default,
+                decimals = if (a.max - a.min > 20f) 0 else 2,
+                onChange = { onChange(t.copy(axes = t.axes + (a.tag to it))) },
+            )
+        }
+        val known = info?.axes.orEmpty().map { it.tag }.toSet()
+        t.axes.filterKeys { it !in known }.forEach { (tag, v) ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("'$tag' ${fmtNum(v, 2)}", Modifier.weight(1f), fontFamily = FontFamily.Monospace)
+                TextButton(onClick = { onChange(t.copy(axes = t.axes - tag)) }) { Text("Remove") }
+            }
+        }
+        AddPair("opsz", "36", "Add") { tag, v -> onChange(t.copy(axes = t.axes + (tag to v))) }
+    }
+
+    Section(if (tag) "Spacing, shape and case" else "Spacing and shape") {
+        ValueSlider("Letter spacing", t.letterSpacing, -0.3f..1f, decimals = 2, unit = " em", default = 0f,
+            onChange = { onChange(t.copy(letterSpacing = it)) })
+        if (!tag) ValueSlider("Line height (for formats with a new line)", t.lineHeight, 0.4f..2.5f, decimals = 2, unit = "×", default = 1f,
+            onChange = { onChange(t.copy(lineHeight = it)) })
+        ValueSlider("Slant", t.slant, -1f..1f, decimals = 2, default = 0f,
+            onChange = { onChange(t.copy(slant = it)) })
+        if (!tag) {
+            Choice(
+                "Size the section by",
+                listOf(BoxMode.FONT to "Font spacing", BoxMode.LETTERS to "The letters", BoxMode.LINE to "Full line height"),
+                t.box,
+            ) { onChange(t.copy(boxMode = it)) }
+            Hint(
+                when (t.box) {
+                    BoxMode.FONT -> "Uses the font's own spacing, so sections next to each other read like one string and stay put as the digits change."
+                    BoxMode.LETTERS -> "Hugs the drawn letters, so the space around it changes with the text (an 11 is narrower than a 20)."
+                    BoxMode.LINE -> "Uses the font's full line height and its spacing."
+                },
+            )
+        } else {
+            Choice("Letter case", listOf(TextCase.AS_IS to "As is", TextCase.UPPER to "UPPER", TextCase.LOWER to "lower", TextCase.TITLE to "Title"), t.textCase) {
+                onChange(t.copy(textCase = it))
+            }
+        }
+    }
+
+    Section("Color") {
+        SwitchRow("Fill the letters", t.fillEnabled, "Off with an outline gives hollow letters") { onChange(t.copy(fillEnabled = it)) }
+        Choice(null, listOf(FillMode.SOLID to "Solid", FillMode.GRADIENT to "Gradient"), t.fillMode) { onChange(t.copy(fillMode = it)) }
+        ColorRow(if (t.fillMode == FillMode.GRADIENT) "First color" else "Color", t.color) { onChange(t.copy(color = it)) }
+        if (t.fillMode == FillMode.GRADIENT) {
+            ColorRow("Second color", t.color2) { onChange(t.copy(color2 = it)) }
+            ValueSlider("Angle (0° left to right, 90° top to bottom)", t.gradientAngle, 0f..360f, decimals = 0, unit = "°", default = 90f,
+                onChange = { onChange(t.copy(gradientAngle = it)) })
+        }
+        ValueSlider("Opacity", t.opacity, 0f..1f, decimals = 2, default = 1f, onChange = { onChange(t.copy(opacity = it)) })
+    }
+
+    Section("Outline") {
+        ValueSlider("Width", t.strokeWidth, 0f..20f, decimals = 1, unit = " dp", default = 0f, onChange = { onChange(t.copy(strokeWidth = it)) })
+        ColorRow("Color", t.strokeColor) { onChange(t.copy(strokeColor = it)) }
+    }
+
+    Section("Shadow and glow") {
+        Hint("A blur with no offset gives a glow.")
+        ValueSlider("Blur", t.shadowRadius, 0f..25f, decimals = 1, unit = " dp", default = 0f, onChange = { onChange(t.copy(shadowRadius = it)) })
+        ValueSlider("Move right", t.shadowDx, -30f..30f, decimals = 1, unit = " dp", default = 0f, onChange = { onChange(t.copy(shadowDx = it)) })
+        ValueSlider("Move down", t.shadowDy, -30f..30f, decimals = 1, unit = " dp", default = 0f, onChange = { onChange(t.copy(shadowDy = it)) })
+        ColorRow("Color", t.shadowColor) { onChange(t.copy(shadowColor = it)) }
+    }
+
     if (picking) {
         FontPickerDialog(
-            current = s.font,
+            current = t.font,
             version = fontsVersion,
             onDismiss = { picking = false },
-            onPick = { onChange(s.withFont(it)); picking = false },
+            onPick = { onChange(t.withFont(it)); picking = false },
             onImport = { picking = false; onImport() },
         )
     }

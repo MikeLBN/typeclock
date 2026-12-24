@@ -46,7 +46,9 @@ object Renderer {
         val boxX: Float = 0f,   // the section's own background padding, inside inkW / inkH
         val boxY: Float = 0f,
         val rot: Float = 0f,
-        val spans: List<List<IntRange>> = emptyList(),   // accented ranges of each line
+        val spans: List<List<IntRange>> = emptyList(),   // accented ranges of each line (old {accent} only)
+        val looks: List<Look> = emptyList(),               // with tags: the section's look first, then each tag combination
+        val runs: List<List<Run>>? = null,                 // with tags: each line cut into pieces by look
     ) {
         // The box the section takes in the layout: the unrotated box turned by rot.
         val lw: Float
@@ -75,6 +77,81 @@ object Renderer {
         }
     }
 
+    /** A text style in use in a section (its own, or with tags on top) and the paint that draws it. */
+    class Look(val s: ElementStyle, val paint: Paint)
+    /** Part of a line, from start to end, drawn with looks[look]. */
+    class Run(val start: Int, val end: Int, val look: Int)
+
+    /** Width of a line drawn piece by piece; each piece is shaped within the whole line. */
+    fun runsWidth(line: String, runs: List<Run>, looks: List<Look>): Float {
+        val n = line.length
+        var w = 0f
+        for (r in runs) w += looks[r.look].paint.getRunAdvance(line, r.start, r.end, 0, n, false, r.end)
+        return w
+    }
+
+    private fun drawRuns(cv: Canvas, line: String, runs: List<Run>, looks: List<Look>, x0: Float, y: Float, only: Int, p: Paint) {
+        val n = line.length
+        var x = x0
+        for (r in runs) {
+            if (r.look == only) cv.drawTextRun(line, r.start, r.end, 0, n, x, y, false, p)
+            x += looks[r.look].paint.getRunAdvance(line, r.start, r.end, 0, n, false, r.end)
+        }
+    }
+
+    /**
+     * Cuts rendered lines into plain text and pieces by tag. Tags nest (an inner tag's settings go
+     * on top of the outer one's), a tag left open runs to the end of the text, and an end with no
+     * start is ignored.
+     */
+    private fun tagRuns(c: Context, original: ElementStyle, base: Look, raw: List<String>, density: Float): Triple<List<String>, List<List<Run>>, List<Look>> {
+        val looks = arrayListOf(base)
+        val byStack = HashMap<List<Int>, Int>().apply { put(emptyList(), 0) }
+        fun lookFor(stack: List<Int>): Int = byStack.getOrPut(stack.toList()) {
+            var st = original
+            for (t in stack) st = if (t < 0) Tags.legacyLook(st) else original.tags.getOrNull(t)?.let { Tags.merge(st, it.set) } ?: st
+            val u = Fonts.usable(c, st)
+            looks += Look(u, paintFor(c, u, density))
+            looks.size - 1
+        }
+        val stack = ArrayList<Int>()
+        val lines = ArrayList<String>()
+        val runs = ArrayList<List<Run>>()
+        for (line in raw) {
+            val sb = StringBuilder()
+            val rs = ArrayList<Run>()
+            var cur = lookFor(stack)
+            var from = 0
+            fun mark(change: () -> Unit) {
+                if (sb.length > from) rs += Run(from, sb.length, cur)
+                from = sb.length
+                change()
+                cur = lookFor(stack)
+            }
+            var i = 0
+            while (i < line.length) {
+                val ch = line[i]
+                when (ch) {
+                    Template.TAG_OPEN, Template.TAG_CLOSE -> {
+                        val end = line.indexOf(Template.TAG_END, i + 1)
+                        val t = if (end > i) line.substring(i + 1, end).toIntOrNull() else null
+                        if (t != null) mark { if (ch == Template.TAG_OPEN) stack += t else stack.lastIndexOf(t).takeIf { it >= 0 }?.let { stack.removeAt(it) } }
+                        i = if (end > i) end + 1 else i + 1
+                        continue
+                    }
+                    Template.ACCENT_ON -> mark { stack += -1 }
+                    Template.ACCENT_OFF -> mark { stack.lastIndexOf(-1).takeIf { it >= 0 }?.let { stack.removeAt(it) } }
+                    else -> sb.append(ch)
+                }
+                i++
+            }
+            if (sb.length > from) rs += Run(from, sb.length, cur)
+            lines += sb.toString()
+            runs += rs
+        }
+        return Triple(lines, runs, looks)
+    }
+
     fun paintFor(c: Context, s: ElementStyle, density: Float): Paint {
         val r = Fonts.resolve(c, s)
         val info = r.info
@@ -96,16 +173,17 @@ object Renderer {
      * into a scratch mask and looks at the pixels, so letter spacing, synthetic bold or italic,
      * slant, fallback fonts and overhanging glyphs are all counted exactly as they're drawn.
      */
-    fun inkOf(p: Paint, line: String, y: Float): RectF {
-        val q = Paint(p)
-        q.style = Paint.Style.FILL
-        q.shader = null
-        q.clearShadowLayer()
-        q.color = Color.BLACK
-        val ts = max(1f, q.textSize)
-        val adv = max(0f, q.measureText(line))
+    fun inkOf(p: Paint, line: String, y: Float, runs: List<Run>? = null, looks: List<Look> = emptyList()): RectF {
+        fun mask(x: Paint) = Paint(x).also { it.style = Paint.Style.FILL; it.shader = null; it.clearShadowLayer(); it.color = Color.BLACK }
+        val q = mask(p)
+        val masks = if (runs != null) looks.map { Look(it.s, mask(it.paint)) } else emptyList()
+        val all = if (runs != null) masks.map { it.paint } else listOf(q)
+        val ts = max(1f, all.maxOf { it.textSize })
+        val adv = max(0f, if (runs != null) runsWidth(line, runs, masks) else q.measureText(line))
         val fm = q.fontMetrics
-        var spare = ts * (1.5f + abs(q.textSkewX) * 2f + abs(q.letterSpacing) * 2f)
+        val big = all.maxBy { it.textSize }.fontMetrics
+        fm.top = min(fm.top, big.top); fm.ascent = min(fm.ascent, big.ascent); fm.bottom = max(fm.bottom, big.bottom); fm.descent = max(fm.descent, big.descent)
+        var spare = ts * (1.5f + all.maxOf { abs(it.textSkewX) } * 2f + all.maxOf { abs(it.letterSpacing) } * 2f)
         repeat(3) {
             val left = -spare
             val top = min(fm.top, fm.ascent) - spare
@@ -122,7 +200,7 @@ object Renderer {
             val cv = Canvas(bmp)
             cv.scale(k, k)
             cv.translate(-left, -top)
-            cv.drawText(line, 0f, 0f, q)
+            if (runs != null) masks.indices.forEach { k -> drawRuns(cv, line, runs, masks, 0f, 0f, k, masks[k].paint) } else cv.drawText(line, 0f, 0f, q)
             val stride = bmp.rowBytes
             val buf = ByteBuffer.allocate(stride * bh)
             bmp.copyPixelsToBuffer(buf)
@@ -169,20 +247,27 @@ object Renderer {
 
     /** The section's text right now, or null when it's hidden. */
     fun textOf(s: ElementStyle, now: ZonedDateTime, snap: () -> DeviceSnapshot): String? =
-        if (!s.visible) null else Template.render(s.text, "", s.textCase, now, snap)?.takeIf { it.isNotEmpty() }
+        if (!s.visible) null else Tags.render(s, now, snap)?.takeIf { it.isNotEmpty() }
 
     fun measure(c: Context, original: ElementStyle, text: String?, density: Float): Block? {
         if (text.isNullOrEmpty()) return null
         val s = Fonts.usable(c, original)
         val p = paintFor(c, s, density)
         val raw = text.split('\n')
-        val spans = raw.map { accentSpans(it) }
-        val lines = raw.map { Template.plain(it) }
+        // tags draw their pieces in their own looks; a text with only the old {accent} draws as before
+        val tagged = raw.any { l -> l.any { it == Template.TAG_OPEN || it == Template.TAG_CLOSE } }
+        val spans = if (tagged) emptyList() else raw.map { accentSpans(it) }
+        val tr = if (tagged) tagRuns(c, original, Look(s, p), raw, density) else null
+        val lines = tr?.first ?: raw.map { Template.plain(it) }
+        val runs = tr?.second
+        val looks = tr?.third ?: emptyList()
+        val used = if (runs != null) runs.flatten().map { it.look }.distinct().map { looks[it].s } + s else listOf(s)
+        fun width(i: Int) = if (runs != null) runsWidth(lines[i], runs[i], looks) else p.measureText(lines[i])
         val fm = p.fontMetrics
         val adv = p.fontSpacing * s.lineHeight
         val mode = s.box
         val cap = if (mode == BoxMode.FONT) capHeight(p, fm) else 0f
-        val inks = lines.mapIndexed { i, line -> if (line.isNotBlank()) inkOf(p, line, i * adv) else RectF() }
+        val inks = lines.mapIndexed { i, line -> if (line.isNotBlank()) inkOf(p, line, i * adv, runs?.get(i), looks) else RectF() }
         val rects = lines.mapIndexed { i, line ->
             val y = i * adv
             val ink = inks[i]
@@ -191,9 +276,9 @@ object Renderer {
                 BoxMode.LETTERS -> if (hasInk) ink else RectF(0f, y, 0f, y)
                 // the font's own spacing: from the start of the first letter's advance to the end of
                 // the last, and from cap height to the baseline, so the box doesn't move with the digits
-                BoxMode.FONT -> RectF(0f, y - cap, p.measureText(line), y)
+                BoxMode.FONT -> RectF(0f, y - cap, width(i), y)
                 BoxMode.LINE -> {
-                    val r = RectF(0f, y + fm.ascent, p.measureText(line), y + fm.descent)
+                    val r = RectF(0f, y + fm.ascent, width(i), y + fm.descent)
                     if (hasInk) {
                         r.left = min(r.left, ink.left); r.right = max(r.right, ink.right)
                         r.top = min(r.top, ink.top); r.bottom = max(r.bottom, ink.bottom)
@@ -218,16 +303,20 @@ object Renderer {
             }
             ys[i] = i * adv - top
         }
-        val sw = if (s.strokeWidth > 0f) s.strokeWidth * density / 2f else 0f
-        val extra = sw + (if (s.fakeBold) p.textSize / 20f else 0f) + 2f
+        // outlines, fake bold and shadows reach past the letters: room for the widest of any look used
+        val extra = used.maxOf { u ->
+            (if (u.strokeWidth > 0f) u.strokeWidth * density / 2f else 0f) + (if (u.fakeBold) u.size * density / 20f else 0f)
+        } + 2f
         var padL = extra; var padT = extra; var padR = extra; var padB = extra
-        if (hasShadow(s)) {
-            val r = s.shadowRadius * density
-            val dx = s.shadowDx * density
-            val dy = s.shadowDy * density
-            padL += max(0f, r - dx); padR += max(0f, r + dx)
-            padT += max(0f, r - dy); padB += max(0f, r + dy)
+        var shL = 0f; var shR = 0f; var shT = 0f; var shB = 0f
+        for (u in used) if (hasShadow(u)) {
+            val r = u.shadowRadius * density
+            val dx = u.shadowDx * density
+            val dy = u.shadowDy * density
+            shL = max(shL, r - dx); shR = max(shR, r + dx)
+            shT = max(shT, r - dy); shB = max(shB, r + dy)
         }
+        padL += shL; padR += shR; padT += shT; padB += shB
         // A section background takes room in the layout, so the text sits inside its padding.
         val boxed = Color.alpha(s.boxColor) > 0
         val bx = if (boxed) max(0f, s.boxPadX) * density else 0f
@@ -246,7 +335,7 @@ object Renderer {
             padT = max(padT, extra - (k.top + dy))
             padB = max(padB, extra + (k.bottom + dy - h))
         }
-        return Block(s, p, lines, xs, ys, w, h, padL, padT, padR, padB, density, bx, by, s.rotation, spans)
+        return Block(s, p, lines, xs, ys, w, h, padL, padT, padR, padB, density, bx, by, s.rotation, spans, looks, runs)
     }
 
     private fun alignIn(a: Align, outer: Float, inner: Float) = when (a) {
@@ -512,6 +601,24 @@ object Renderer {
             val r = max(0f, s.boxRadius) * d
             cv.drawRoundRect(0f, 0f, b.inkW, b.inkH, r, r, bp)
         }
+        val runs = b.runs
+        if (runs != null) {
+            // tagged text: each look draws its own pieces, with its own opacity, outline, shadow and fill
+            for (k in b.looks.indices) {
+                if (runs.none { line -> line.any { it.look == k } }) continue
+                passes(cv, b, b.looks[k].s, b.looks[k].paint) { q, _ ->
+                    for (i in b.lines.indices) drawRuns(cv, b.lines[i], runs[i], b.looks, b.xs[i], b.ys[i], k, q)
+                }
+            }
+        } else {
+            passes(cv, b, s, p) { _, fill -> drawLines(cv, b, fill) }
+        }
+        cv.restore()
+    }
+
+    /** Draws one look's text: shadow, then outline, then fill, inside a layer when it's see-through. */
+    private fun passes(cv: Canvas, b: Block, s: ElementStyle, p: Paint, draw: (Paint, Boolean) -> Unit) {
+        val d = b.density
         val layered = s.opacity < 0.999f
         if (layered) {
             cv.saveLayerAlpha(-b.padL, -b.padT, b.inkW + b.padR, b.inkH + b.padB, (s.opacity.coerceIn(0f, 1f) * 255).roundToInt())
@@ -539,20 +646,19 @@ object Renderer {
                 setFill()
             }
             p.setShadowLayer(max(0.01f, s.shadowRadius * d), s.shadowDx * d, s.shadowDy * d, s.shadowColor)
-            drawLines(cv, b)
+            draw(p, false)
             p.clearShadowLayer()
         }
-        if (stroke) { setStroke(); drawLines(cv, b) }
-        if (s.fillEnabled) { setFill(); drawLines(cv, b, fill = true) }
+        if (stroke) { setStroke(); draw(p, false) }
+        if (s.fillEnabled) { setFill(); draw(p, true) }
         if (layered) cv.restore()
-        cv.restore()
     }
 
     /** What a screen reader says for the widget. */
     fun description(c: Context, style: WidgetStyle, now: ZonedDateTime): String {
         val snap = snapshotFor(c)
         return style.sections.mapNotNull { s ->
-            if (!s.visible) null else Template.render(s.text, "", TextCase.AS_IS, now, snap)?.let { Template.plain(it) }?.replace('\n', ' ')
+            if (!s.visible) null else Tags.render(s, now, snap, TextCase.AS_IS)?.let { Template.plain(it) }?.replace('\n', ' ')
         }.joinToString(", ")
     }
 }
