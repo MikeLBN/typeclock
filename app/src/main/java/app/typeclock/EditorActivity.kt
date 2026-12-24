@@ -523,7 +523,7 @@ fun ElementEditor(
                 )
             }
         }
-        if (s.placement != Placement.ON_TOP || index == 0) {
+        run {
             SwitchRow("Anchor to a point", s.anchor != null, "Its Line up edge stays at a fixed point across the widget") {
                 onChange(s.copy(anchor = if (it) 50f else null))
             }

@@ -288,6 +288,8 @@ object Renderer {
             when {
                 rows.isEmpty() || s.placement == Placement.NEW_ROW -> rows += arrayListOf(arrayListOf(b))
                 s.placement == Placement.NEXT_TO -> rows.last() += arrayListOf(b)
+                // on top of the previous section but anchored: pinned on its own, in the same row
+                s.anchor != null -> rows.last() += arrayListOf(b)
                 else -> rows.last().last() += b
             }
         }

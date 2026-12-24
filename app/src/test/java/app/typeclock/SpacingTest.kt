@@ -149,5 +149,63 @@ class SpacingTest {
         }
         println(report)
     }
+
+    @Test
+    fun anchorsWorkForEveryPlacement() {
+        val font = "sys:sans-serif-light"
+        val base = ClockSection.copy(font = font, weight = 200, anchor = 50f)
+        val date = DateSection.copy(text = "{date:EEEE}")
+        val setups = mapOf(
+            "minutes on top of hours" to listOf(
+                base.copy(text = "{time:HH}", align = Align.END),
+                base.copy(text = "{time:mm}", align = Align.START, offsetX = 4f, placement = Placement.ON_TOP),
+            ),
+            "both on top of the weekday" to listOf(
+                date,
+                base.copy(text = "{time:HH}", align = Align.END, placement = Placement.ON_TOP),
+                base.copy(text = "{time:mm}", align = Align.START, offsetX = 4f, placement = Placement.ON_TOP),
+            ),
+            "hours on top, minutes next to" to listOf(
+                date,
+                base.copy(text = "{time:HH}", align = Align.END, placement = Placement.ON_TOP),
+                base.copy(text = "{time:mm}", align = Align.START, offsetX = 4f, placement = Placement.NEXT_TO),
+            ),
+        )
+        val report = StringBuilder("\nAnchors with sections on top:\n")
+        for ((name, sections) in setups) {
+            val st = WidgetStyle(sections = sections, layout = LayoutStyle(padding = 0f), v = 2)
+            val h = sections.indexOfFirst { it.text == "{time:HH}" }
+            val m = sections.indexOfFirst { it.text == "{time:mm}" }
+            val e = listOf(20 to 17, 11 to 27, 11 to 11).map { (hh, mm) ->
+                val t = ZonedDateTime.of(2026, 12, 24, hh, mm, 0, 0, zone)
+                val a = Renderer.arrange(c, st, t, 2f)!!
+                val pl = Renderer.place(a, st.layout, 600, 260, 2f)
+                val hi = a.order.indexOfFirst { it.s.text == sections[h].text }
+                val mi = a.order.indexOfFirst { it.s.text == sections[m].text }
+                fun fx(i: Int, x: Float) = pl.tx + pl.scale * (a.pos[i].x + a.order[i].xs[0] + x)
+                val r = fx(hi, Renderer.inkOf(a.order[hi].paint, a.order[hi].lines[0], 0f).right)
+                val l = fx(mi, Renderer.inkOf(a.order[mi].paint, a.order[mi].lines[0], 0f).left)
+                r to l
+            }
+            report.append(String.format("%-32s ", name)).append(e.joinToString("  ") { String.format("end %.1f gap %.1f", it.first, it.second - it.first) }).append('\n')
+            e.forEach { (r, l) ->
+                assertEquals("$name end", 300f, r, 0.6f)
+                assertEquals("$name gap", e.first().second - e.first().first, l - r, 0.6f)
+            }
+        }
+        println(report)
+    }
+
+    @Test
+    fun onTopWithoutAnchorIsUnchanged() {
+        // a section on top of the previous one, with no anchor, still lines up inside it
+        val t = ZonedDateTime.of(2026, 12, 24, 11, 27, 0, 0, zone)
+        val st = WidgetStyle(sections = listOf(ClockSection, DateSection.copy(placement = Placement.ON_TOP)), layout = LayoutStyle(padding = 0f), v = 2)
+        val a = Renderer.arrange(c, st, t, 2f)!!
+        assertTrue(a.anchored.isEmpty())
+        val cb = a.order[0]; val db = a.order[1]
+        assertEquals(a.pos[0].x + cb.lw / 2, a.pos[1].x + db.lw / 2, 0.01f)
+        assertEquals(a.pos[0].y + cb.lh / 2, a.pos[1].y + db.lh / 2, 0.01f)
+    }
 }
 
