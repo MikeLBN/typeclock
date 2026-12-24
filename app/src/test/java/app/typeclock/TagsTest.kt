@@ -78,6 +78,7 @@ class TagsTest {
         val t = at(20, 17)
         val bp = Renderer.measure(c, st0, Renderer.textOf(st0, t, snap), 2f)!!
         val bb = Renderer.measure(c, bold, Renderer.textOf(bold, t, snap), 2f)!!
+        println("TAGDEBUG plain ${bp.inkW}x${bp.inkH} bold ${bb.inkW}x${bb.inkH} lines=${bb.lines} runs=${bb.runs?.map { l -> l.map { "${it.start}-${it.end}:${it.look}" } }} looks=${bb.looks.map { "${it.s.size}/${it.s.weight}/${it.paint.textSize}" }}")
         assertTrue("wider with the bigger tag", bb.inkW > bp.inkW + 20f)
         assertTrue("taller with the bigger tag", bb.inkH > bp.inkH + 20f)
         assertTrue("room for the outline and shadow", bb.padR >= 8f * 2f)
@@ -104,8 +105,8 @@ class TagsTest {
         // hours and minutes in one section, minutes in a lighter, thinner, smaller tag; the section
         // ends at the widget's middle whatever the digits
         val clock = ClockSection.copy(
-            text = "{time:HH}{min}:{time:mm}{/min}", font = "sys:sans-serif-thin", size = 110f, anchor = 50f, align = Align.END,
-            tags = listOf(TagStyle("min", set("font" to "sys:serif", "size" to 70, "weight" to 700, "italic" to true, "color" to 0xFF7FD3FF.toInt(), "opacity" to 0.7))),
+            text = "{time:HH}{min}:{time:mm}{/min}", font = "sys:sans-serif-thin", size = 80f, anchor = 50f, align = Align.END,
+            tags = listOf(TagStyle("min", set("font" to "sys:serif", "size" to 52, "weight" to 700, "italic" to true, "color" to 0xFF7FD3FF.toInt(), "opacity" to 0.7))),
         )
         val day = DateSection.copy(text = "{date:EEEE} {d}{date:d MMMM}{/d}", size = 22f, tags = listOf(TagStyle("d", set("textCase" to "UPPER", "letterSpacing" to 0.3, "fakeBold" to true))))
         val st = WidgetStyle(sections = listOf(clock, day), layout = LayoutStyle(scaleMode = ScaleMode.FIXED), v = 2)
