@@ -120,6 +120,12 @@ object Variables {
  * {time:HH:mm}. {{ and }} give a plain brace, and a new line (or \n typed out) starts a new line.
  */
 object Template {
+    /** Marks where accented text starts and ends inside rendered text; noncharacters, never real text. */
+    const val ACCENT_ON = '\uFDD0'
+    const val ACCENT_OFF = '\uFDD1'
+
+    fun plain(t: String): String = t.replace(ACCENT_ON.toString(), "").replace(ACCENT_OFF.toString(), "")
+
     sealed interface Part
     data class Lit(val text: String) : Part
     data class Var(val name: String, val arg: String?) : Part
@@ -162,7 +168,9 @@ object Template {
         val sb = StringBuilder()
         for (p in parse(Formats.unescape(t))) when (p) {
             is Lit -> sb.append(p.text)
-            is Var -> {
+            is Var -> if (p.name == "accent" && p.arg == null) sb.append(ACCENT_ON)
+            else if (p.name == "/accent" && p.arg == null) sb.append(ACCENT_OFF)
+            else {
                 vars++
                 val v = Variables.value(p.name, p.arg, now, loc, snap)
                 when {
@@ -179,6 +187,7 @@ object Template {
     fun error(t: String): String? {
         for (p in parse(Formats.unescape(t))) {
             if (p !is Var) continue
+            if (p.name == "accent" || p.name == "/accent") continue
             if (!Variables.known(p.name)) return "There's no variable called {${p.name}}"
             if ((p.name == "time" || p.name == "date" || p.name == "alarm") && !p.arg.isNullOrBlank()) {
                 Formats.error(p.arg)?.let { return "{${p.name}}: $it" }

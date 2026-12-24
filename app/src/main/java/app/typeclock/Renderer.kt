@@ -10,6 +10,7 @@ import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.RectF
 import android.graphics.Shader
+import android.os.Build
 import java.nio.ByteBuffer
 import java.time.ZonedDateTime
 import kotlin.math.abs
@@ -45,6 +46,7 @@ object Renderer {
         val boxX: Float = 0f,   // the section's own background padding, inside inkW / inkH
         val boxY: Float = 0f,
         val rot: Float = 0f,
+        val spans: List<List<IntRange>> = emptyList(),   // accented ranges of each line
     ) {
         // The box the section takes in the layout: the unrotated box turned by rot.
         val lw: Float
@@ -172,22 +174,31 @@ object Renderer {
     fun measure(c: Context, s: ElementStyle, text: String?, density: Float): Block? {
         if (text.isNullOrEmpty()) return null
         val p = paintFor(c, s, density)
-        val lines = text.split('\n')
+        val raw = text.split('\n')
+        val spans = raw.map { accentSpans(it) }
+        val lines = raw.map { Template.plain(it) }
         val fm = p.fontMetrics
         val adv = p.fontSpacing * s.lineHeight
+        val mode = s.box
+        val cap = if (mode == BoxMode.FONT) capHeight(p, fm) else 0f
+        val inks = lines.mapIndexed { i, line -> if (line.isNotBlank()) inkOf(p, line, i * adv) else RectF() }
         val rects = lines.mapIndexed { i, line ->
             val y = i * adv
-            val ink = if (line.isNotBlank()) inkOf(p, line, y) else RectF()
+            val ink = inks[i]
             val hasInk = ink.width() > 0f || ink.height() > 0f
-            if (s.tightBounds) {
-                if (hasInk) ink else RectF(0f, y, 0f, y)
-            } else {
-                val r = RectF(0f, y + fm.ascent, p.measureText(line), y + fm.descent)
-                if (hasInk) {
-                    r.left = min(r.left, ink.left); r.right = max(r.right, ink.right)
-                    r.top = min(r.top, ink.top); r.bottom = max(r.bottom, ink.bottom)
+            when (mode) {
+                BoxMode.LETTERS -> if (hasInk) ink else RectF(0f, y, 0f, y)
+                // the font's own spacing: from the start of the first letter's advance to the end of
+                // the last, and from cap height to the baseline, so the box doesn't move with the digits
+                BoxMode.FONT -> RectF(0f, y - cap, p.measureText(line), y)
+                BoxMode.LINE -> {
+                    val r = RectF(0f, y + fm.ascent, p.measureText(line), y + fm.descent)
+                    if (hasInk) {
+                        r.left = min(r.left, ink.left); r.right = max(r.right, ink.right)
+                        r.top = min(r.top, ink.top); r.bottom = max(r.bottom, ink.bottom)
+                    }
+                    r
                 }
-                r
             }
         }
         val inkW = rects.maxOf { it.width() }
@@ -221,7 +232,20 @@ object Renderer {
         val bx = if (boxed) max(0f, s.boxPadX) * density else 0f
         val by = if (boxed) max(0f, s.boxPadY) * density else 0f
         for (i in lines.indices) { xs[i] += bx; ys[i] += by }
-        return Block(s, p, lines, xs, ys, inkW + 2 * bx, bottom - top + 2 * by, padL, padT, padR, padB, density, bx, by, s.rotation)
+        val w = inkW + 2 * bx
+        val h = bottom - top + 2 * by
+        // letters that reach past the box (only with the font's spacing) still get room at the
+        // widget's edges, without moving their neighbors
+        for (i in lines.indices) {
+            val k = inks[i]
+            if (k.width() <= 0f && k.height() <= 0f) continue
+            val dy = ys[i] - i * adv
+            padL = max(padL, extra - (k.left + xs[i]))
+            padR = max(padR, extra + (k.right + xs[i] - w))
+            padT = max(padT, extra - (k.top + dy))
+            padB = max(padB, extra + (k.bottom + dy - h))
+        }
+        return Block(s, p, lines, xs, ys, w, h, padL, padT, padR, padB, density, bx, by, s.rotation, spans)
     }
 
     private fun alignIn(a: Align, outer: Float, inner: Float) = when (a) {
@@ -353,8 +377,67 @@ object Renderer {
         return LinearGradient(cx - cs * half, cy - sn * half, cx + cs * half, cy + sn * half, s.color, s.color2, Shader.TileMode.CLAMP)
     }
 
-    private fun drawLines(cv: Canvas, b: Block) {
-        for (i in b.lines.indices) cv.drawText(b.lines[i], b.xs[i], b.ys[i], b.paint)
+    /** Accented ranges of a rendered line, in the line's text once the markers are taken out. */
+    fun accentSpans(line: String): List<IntRange> {
+        val out = ArrayList<IntRange>()
+        var pos = 0
+        var start = -1
+        for (ch in line) {
+            when (ch) {
+                Template.ACCENT_ON -> if (start < 0) start = pos
+                Template.ACCENT_OFF -> if (start >= 0) { if (pos > start) out += start until pos; start = -1 }
+                else -> pos++
+            }
+        }
+        if (start in 0 until pos) out += start until pos
+        return out
+    }
+
+    /** Height of capitals above the baseline, from the font's own "H" (or most of its ascent). */
+    private fun capHeight(p: Paint, fm: Paint.FontMetrics): Float {
+        val r = android.graphics.Rect()
+        val h = runCatching { if (p.hasGlyph("H")) { p.getTextBounds("H", 0, 1, r); -r.top.toFloat() } else 0f }.getOrDefault(0f)
+        return if (h > 0f) h else -fm.ascent * 0.72f
+    }
+
+    /**
+     * Draws each line as one text run, so spacing and kerning are the font's own; accented parts are
+     * drawn within the same run with the accent's color and opacity.
+     */
+    private fun drawLines(cv: Canvas, b: Block, fill: Boolean = false) {
+        val p = b.paint
+        for (i in b.lines.indices) {
+            val line = b.lines[i]
+            val acc = b.spans.getOrNull(i).orEmpty()
+            if (acc.isEmpty() || Build.VERSION.SDK_INT < 23) {
+                cv.drawText(line, b.xs[i], b.ys[i], p)
+                continue
+            }
+            val n = line.length
+            val color = p.color
+            val alpha = p.alpha
+            val shader = p.shader
+            var at = 0
+            fun run(from: Int, to: Int, accent: Boolean) {
+                if (to <= from) return
+                if (accent) {
+                    val ac = b.s.accentColor
+                    if (fill && ac != null) { p.shader = null; p.color = ac }
+                    p.alpha = (alpha * b.s.accentOpacity.coerceIn(0f, 1f) * (if (fill && ac != null) android.graphics.Color.alpha(ac) / 255f else 1f)).roundToInt()
+                } else {
+                    p.shader = shader; p.color = color; p.alpha = alpha
+                }
+                val x = b.xs[i] + p.getRunAdvance(line, 0, n, 0, n, false, from)
+                cv.drawTextRun(line, from, to, 0, n, x, b.ys[i], false, p)
+            }
+            for (r in acc) {
+                run(at, r.first, false)
+                run(r.first, r.last + 1, true)
+                at = r.last + 1
+            }
+            run(at, n, false)
+            p.shader = shader; p.color = color; p.alpha = alpha
+        }
     }
 
     private fun drawBlock(cv: Canvas, b: Block, x: Float, y: Float) {
@@ -405,7 +488,7 @@ object Renderer {
             p.clearShadowLayer()
         }
         if (stroke) { setStroke(); drawLines(cv, b) }
-        if (s.fillEnabled) { setFill(); drawLines(cv, b) }
+        if (s.fillEnabled) { setFill(); drawLines(cv, b, fill = true) }
         if (layered) cv.restore()
         cv.restore()
     }
@@ -414,7 +497,7 @@ object Renderer {
     fun description(c: Context, style: WidgetStyle, now: ZonedDateTime): String {
         val snap = snapshotFor(c)
         return style.sections.mapNotNull { s ->
-            if (!s.visible) null else Template.render(s.text, "", TextCase.AS_IS, now, snap)?.replace('\n', ' ')
+            if (!s.visible) null else Template.render(s.text, "", TextCase.AS_IS, now, snap)?.let { Template.plain(it) }?.replace('\n', ' ')
         }.joinToString(", ")
     }
 }

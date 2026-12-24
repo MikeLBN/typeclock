@@ -147,7 +147,7 @@ class EditorActivity : ComponentActivity() {
 }
 
 private val textPresets = listOf(
-    "{time:HH:mm}", "{time:h:mm a}", "{time:HH}\n{time:mm}", "{date:EEEE, d MMMM}", "{date:EEE d MMM}",
+    "{time:HH:mm}", "{time:HH}:{accent}{time:mm}{/accent}", "{time:h:mm a}", "{time:HH}\n{time:mm}", "{date:EEEE, d MMMM}", "{date:EEE d MMM}",
     "{date:dd.MM.yyyy}", "{date:EEEE}", "Week {date:w}", "{battery}%", "{battery}% {charging}",
     "Alarm {alarm:EEE HH:mm}", "{network}", "{storage-free} free",
 )
@@ -559,6 +559,15 @@ fun ElementEditor(
             onChange(s.copy(text = t))
         }
         // A picked symbol goes in exactly as it is; a brace is doubled so it shows as a brace.
+        // Wraps the selected text in {accent}…{/accent}, or adds an empty pair at the cursor.
+        fun accent() {
+            val cur = if (field.text == s.text) field else TextFieldValue(s.text, TextRange(s.text.length))
+            val a = cur.selection.min.coerceIn(0, cur.text.length)
+            val z = cur.selection.max.coerceIn(0, cur.text.length)
+            val t = cur.text.substring(0, a) + "{accent}" + cur.text.substring(a, z) + "{/accent}" + cur.text.substring(z)
+            field = TextFieldValue(t, if (a == z) TextRange(a + 8) else TextRange(a, z + 17))
+            onChange(s.copy(text = t))
+        }
         fun insertSymbol(cp: Int) {
             val ch = String(Character.toChars(cp)).let { if (it == "{" || it == "}") it + it else it }
             val cur = if (field.text == s.text) field else TextFieldValue(s.text, TextRange(s.text.length))
@@ -579,7 +588,7 @@ fun ElementEditor(
                     err ?: when {
                         shows == null -> "Hidden right now: its variables are all empty"
                         shows.isEmpty() -> "Type words, add variables, or both"
-                        else -> "Shows: " + shows.replace("\n", " ↵ ")
+                        else -> "Shows: " + Template.plain(shows).replace("\n", " ↵ ")
                     },
                 )
             },
@@ -596,6 +605,7 @@ fun ElementEditor(
         Row {
             TextButton(onClick = { showVars = !showVars }) { Text(if (showVars) "Hide variables" else "Insert a variable") }
             TextButton(onClick = { showSymbols = true }) { Text("Symbols") }
+            TextButton(onClick = { accent() }) { Text("Accent") }
         }
         if (showSymbols) {
             SymbolPicker(s.font, s.ttcIndex, fontsVersion, onPick = { insertSymbol(it) }, onDismiss = { showSymbols = false })
@@ -677,9 +687,27 @@ fun ElementEditor(
             onChange = { onChange(s.copy(lineHeight = it)) })
         ValueSlider("Slant", s.slant, -1f..1f, decimals = 2, default = 0f,
             onChange = { onChange(s.copy(slant = it)) })
-        SwitchRow("Trim to the letters", s.tightBounds, "Measures the drawn letters instead of the font's full line height, so gaps are exact") {
-            onChange(s.copy(tightBounds = it))
+        Choice(
+            "Size the section by",
+            listOf(BoxMode.FONT to "Font spacing", BoxMode.LETTERS to "The letters", BoxMode.LINE to "Full line height"),
+            s.box,
+        ) { onChange(s.copy(boxMode = it)) }
+        Hint(
+            when (s.box) {
+                BoxMode.FONT -> "Uses the font's own spacing, so sections next to each other read like one string and stay put as the digits change."
+                BoxMode.LETTERS -> "Hugs the drawn letters, so the space around it changes with the text (an 11 is narrower than a 20)."
+                BoxMode.LINE -> "Uses the font's full line height and its spacing."
+            },
+        )
+    }
+
+    Section("Accent") {
+        Hint("Text between {accent} and {/accent} (select it and tap Accent) gets its own color and opacity, in the same line as the rest, like minutes a little lighter than the hours.")
+        ValueSlider("Opacity", s.accentOpacity, 0f..1f, decimals = 2, default = 0.5f, onChange = { onChange(s.copy(accentOpacity = it)) })
+        SwitchRow("Own color", s.accentColor != null, "Off: the section's own color or gradient") {
+            onChange(s.copy(accentColor = if (it) s.color else null))
         }
+        s.accentColor?.let { ac -> ColorRow("Color", ac) { onChange(s.copy(accentColor = it)) } }
     }
 
     Section("Color") {
@@ -717,7 +745,7 @@ fun ElementEditor(
             ValueSlider("Padding left and right", s.boxPadX, 0f..60f, decimals = 0, unit = " dp", default = 10f, onChange = { onChange(s.copy(boxPadX = it)) })
             ValueSlider("Padding top and bottom", s.boxPadY, 0f..60f, decimals = 0, unit = " dp", default = 4f, onChange = { onChange(s.copy(boxPadY = it)) })
             ValueSlider("Corner radius", s.boxRadius, 0f..80f, decimals = 0, unit = " dp", default = 12f, onChange = { onChange(s.copy(boxRadius = it)) })
-            Hint("Turn off \"Trim to the letters\" (Spacing and shape) to size the box by the font's full line height instead of the letters.")
+            Hint("Size the section by (Spacing and shape) decides what the box is drawn around.")
         }
     }
 

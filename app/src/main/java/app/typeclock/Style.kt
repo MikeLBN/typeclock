@@ -25,6 +25,13 @@ import kotlinx.serialization.json.put
 @Serializable enum class Placement { NEW_ROW, NEXT_TO, ON_TOP }
 
 /**
+ * How a section's box is measured. LETTERS hugs the drawn letters, so it changes with the text.
+ * FONT uses the font's own spacing (advance widths, cap height to baseline), so it stays put as
+ * digits change. LINE uses the font's full line height.
+ */
+@Serializable enum class BoxMode { LETTERS, FONT, LINE }
+
+/**
  * One section of a widget: its text (literal words plus {variables}) and how it looks.
  * Sizes are in dp. `format` is only read when moving a widget saved before sections existed.
  */
@@ -41,6 +48,9 @@ data class ElementStyle(
     val boxPadY: Float = 4f,
     val boxRadius: Float = 12f,
     val rotation: Float = 0f,              // degrees, clockwise, around the section's center
+    val boxMode: BoxMode? = null,          // null = from tightBounds, as saved before this existed
+    val accentColor: Int? = null,          // text between {accent} and {/accent}; null = the section's color
+    val accentOpacity: Float = 0.5f,
     val locale: String = "",              // BCP-47 tag, "" = phone language
     val textCase: TextCase = TextCase.AS_IS,
     val font: String = "sys:sans-serif",  // "sys:<family>" or "file:<imported file name>"
@@ -96,10 +106,12 @@ val DefaultDate = ElementStyle(format = "EEEE, d MMMM", size = 18f, weight = 400
 val ClockSection = DefaultClock.copy(name = "Clock", text = "{time:HH:mm}")
 val DateSection = DefaultDate.copy(name = "Date", text = "{date:EEEE, d MMMM}")
 
+val ElementStyle.box: BoxMode get() = boxMode ?: if (tightBounds) BoxMode.LETTERS else BoxMode.LINE
+
 /** A new section looks like the one before it, with its own text and on a row of its own. */
 fun newSection(after: ElementStyle?): ElementStyle =
     (after ?: DateSection).copy(
-        visible = true, name = "", text = "{battery}%", placement = Placement.NEW_ROW,
+        visible = true, name = "", text = "{battery}%", placement = Placement.NEW_ROW, boxMode = BoxMode.FONT,
         size = 18f, offsetX = 0f, offsetY = 0f,
     )
 
