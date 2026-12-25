@@ -15,4 +15,4 @@ Typeclock makes home screen widgets for the time, the date and anything else And
 - [Layouts](https://github.com/MikeLBN/typeclock/wiki/Layouts): the library, saving, export and import, earlier versions
 - [Problems](https://github.com/MikeLBN/typeclock/wiki/Problems)
 
-The screenshots show Typeclock on Android's emulator, at 20:17 on December 24. Script weekday names fonts that aren't installed there, so it shows phone fonts in their place.
+The screenshots show Typeclock on Android's emulator.

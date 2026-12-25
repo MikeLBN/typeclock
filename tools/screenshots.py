@@ -81,8 +81,8 @@ def apply_layout(name, widget=None):
 
 start()
 shot("app-first")
+# the Clock + date widget keeps its own look (the Classic layout); the Clock widget gets Stacked
 add("Clock \\+ date")
-apply_layout("Script weekday")
 add("Clock")
 apply_layout("Stacked", widget=1)
 add("Date")
@@ -96,7 +96,12 @@ shot("home-2")
 start()
 time.sleep(3)
 shot("app-widgets")
-up(3)
+n = scroll_to("Standard layouts")
+if n:
+    # the library's header near the top of the screen
+    a, b, c, d = bounds(n)
+    shell(f"input swipe {W // 2} {b} {W // 2} {H // 6} 800")
+    time.sleep(1.5)
 shot("app-library")
 
 # the editor of the Stacked widget

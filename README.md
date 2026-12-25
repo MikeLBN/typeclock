@@ -7,8 +7,7 @@ weight, color and effect, including your own font files.
 
 <img src="docs/img/home.webp" width="200" alt="Three Typeclock widgets on the home screen"> <img src="docs/img/app.webp" width="200" alt="The main screen with your widgets"> <img src="docs/img/library.webp" width="200" alt="The layout library with previews"> <img src="docs/img/editor.webp" width="200" alt="The editor"> <img src="docs/img/styles.webp" width="200" alt="A style tag in the text and its own tab">
 
-Screenshots from Android's emulator, taken by GitHub Actions from the app as built (`tools/screenshots.py`). Script
-weekday names fonts that aren't installed there, so it shows phone fonts in their place.
+Screenshots from Android's emulator, taken by GitHub Actions from the app as built (`tools/screenshots.py`).
 
 ## Install
 

@@ -45,7 +45,13 @@ jobs:
       - name: Build the app
         id: code
         continue-on-error: true
-        run: gradle assembleRelease --no-daemon -q && mkdir -p apk && cp app/build/outputs/apk/release/*.apk apk/
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # the version number of the newest release, so the pictures don't show this workflow's own run number
+          export GITHUB_RUN_NUMBER=$(gh release view --json tagName --jq .tagName | sed 's/.*\.//')
+          echo "version 1.0.$GITHUB_RUN_NUMBER"
+          gradle assembleRelease --no-daemon -q && mkdir -p apk && cp app/build/outputs/apk/release/*.apk apk/
 
       - name: Start the emulator
         id: start
