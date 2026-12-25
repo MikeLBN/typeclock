@@ -59,8 +59,8 @@ jobs:
           new="--ks new.p12 --ks-pass pass:testpass --ks-key-alias typeclock --key-pass pass:testpass"
           $signer rotate --out lineage.bin --old-signer $old --set-rollback false --new-signer $new 2>&1 | tee -a shots/sign.log
           # the way later builds would sign: the new key alone, with the rotation record
-          # (no v1 signature: Android 9 and newer read v2 and v3 only, and v1 would need the old key)
-          if $signer sign $new --lineage lineage.bin --rotation-min-sdk-version 28 --v1-signing-enabled false --v4-signing-enabled false --out apks/rotated.apk apks/oldkey.apk >> shots/sign.log 2>&1; then
+          # v3 only: Android 9 and newer read it first, and v1 and v2 would need the old key
+          if $signer sign $new --lineage lineage.bin --rotation-min-sdk-version 28 --v1-signing-enabled false --v2-signing-enabled false --v4-signing-enabled false --out apks/rotated.apk apks/oldkey.apk >> shots/sign.log 2>&1; then
             echo "signed with the new key alone" | tee -a shots/sign.log
           else
             rm -f apks/rotated.apk

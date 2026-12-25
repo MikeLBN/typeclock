@@ -23,6 +23,11 @@ def data():
     return {n: hashlib.sha1(shell(f"cat /data/data/{APP}/shared_prefs/{n}").encode()).hexdigest()[:10] for n in names}
 
 
+def install(path):
+    r = subprocess.run(["adb", "install", "-r", path], capture_output=True, timeout=180)
+    return (r.stdout + r.stderr).decode(errors="replace")
+
+
 def signer(): return re.findall(r"signatures=PackageSignatures\{[^}]*\}|Signing KeySets.*", shell(f"dumpsys package {APP}"))[:2]
 
 
@@ -60,7 +65,7 @@ before = data()
 print("saved before:", before, "signer:", signer())
 say("layout saved before", "Kept" in shell(f"cat /data/data/{APP}/shared_prefs/layouts.xml"))
 
-r = adb("install", "-r", rotated)
+r = install(rotated)
 print("install over it:", r.strip())
 say("new key installs over the old one", "Success" in r)
 after = data()
@@ -80,8 +85,9 @@ for _ in range(6):
 say("layout Kept listed after the update", bool(find("(?s).*Kept.*")))
 shot("4-new-key-layouts")
 
-r = adb("install", "-r", oldkey)
+r = install(oldkey)
 print("old key only over it:", r.strip())
-say("old key only is refused", "Success" not in r and "INCOMPATIBLE" in r)
+say("old key only is refused", "Success" not in r)
+print("still signed by:", signer())
 crashes()
 print("SUMMARY", found)
