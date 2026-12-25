@@ -68,6 +68,7 @@ class EditorShotsTest {
         return bmp
     }
 
+    @androidx.compose.runtime.Composable
     private fun editor(tab: String?) {
         ElementEditor(
             section, 0, 3, 0, now, { DeviceSnapshot() }, 6f,
