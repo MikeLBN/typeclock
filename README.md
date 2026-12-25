@@ -21,37 +21,34 @@ A widget is made of **sections**, up to 20. Each section has its own text and it
 goes on a new row, next to the previous section, or on top of it. Sections can be added,
 duplicated, moved and deleted.
 
-For each section:
+The section editor has the section's own settings on top (name, placement, anchor, line up, text,
+position, size, background), then a tab bar of **styles**: **Master** is the section's own look, and
+**+** adds a style. A style applies to part of the text, written `{name}…{/name}` and shown in the
+text as a colored tag, apart from variables. Styles nest, and any setting a style doesn't change
+follows Master. Every style, Master included, has the same two groups:
 
-- **Text**: any words, with variables in braces, e.g. `{time:HH:mm}`, `Battery {battery}%` or
-  `Alarm {alarm:EEE HH:mm}`. New lines are allowed. A section whose variables are all empty
-  (no alarm set, not charging) hides itself. Day and month names follow the phone's language.
-  Letter case
-- **Variables** (all read without asking for any permission):
-  - time and date: `{time:…}`, `{date:…}` with any Java date/time pattern
-  - alarm: `{alarm:…}` next alarm in any pattern, `{alarm-in}` time left until it
-  - battery: `{battery}` level, `{charging}` (Charging / Full), `{plugged}` (USB, Charger,
-    Wireless, Dock), `{charge-time}` until full, `{battery-temp}` in °C
-  - connection and sound: `{network}` (Wi-Fi, Mobile data, Ethernet, VPN, Offline), `{ringer}`
-    (Ring, Vibrate, Silent), `{dnd}` (Do Not Disturb), `{volume}` media volume
-  - phone: `{device}` name, `{model}`, `{android}` version, `{uptime}`, `{storage-free}`,
-    `{storage-total}`, `{memory-free}`
-  - `{{` and `}}` show a brace
-- **Font**: the fonts already on the phone or your own .ttf / .otf / .ttc files (the app ships
-  no fonts of its own), size, weight, italic, fake bold, face inside a collection
-- **Stretch**: works like CSS `font-stretch`. It uses the font's `wdth` axis, or picks the
-  closest-width face of the same family from your imported files (read from each file's OS/2
-  width class). Letters are never squashed; a font with one width stays as it is
-- **Variable axes**: a slider for every axis the font has (read from its `fvar` table), plus any
-  axis by tag
-- **Symbols**: a picker, like an emoji picker, with every character the section's font has
-  (read from an imported font's own character map), grouped by Unicode block, with search by
-  name or code. Icon fonts' private-use glyphs get their own tab
-- **Spacing and shape**: letter spacing, line height, slant, trim to the letters
-- **Color**: solid or two-color gradient at any angle, opacity, hollow letters
-- **Background**: an optional box behind the section, with its own color, padding and corners
-- **Outline**, **shadow / glow**, **alignment**, **rotation** (the row makes room for it) and
-  **nudging** in dp
+- **Font features**, what the font itself draws: font (the phone's fonts or your own .ttf / .otf /
+  .ttc files; the app ships no fonts), face inside a collection, size, weight, stretch (like CSS
+  `font-stretch`: the font's `wdth` axis or the closest-width face of the same family, never
+  squashed), italic, letter spacing, letter case and a slider for every variable axis the font has
+- **Font effects**, drawn onto the letters: solid or two-color gradient fill, opacity, fake bold,
+  slant, outline and shadow / glow
+
+The text takes any words and **variables** in braces (all read without asking for any permission):
+
+- time and date: `{time:…}`, `{date:…}` with any Java date/time pattern
+- alarm: `{alarm:…}` next alarm in any pattern, `{alarm-in}` time left until it
+- battery: `{battery}` level, `{charging}` (Charging / Full), `{plugged}` (USB, Charger, Wireless,
+  Dock), `{charge-time}` until full, `{battery-temp}` in °C
+- connection and sound: `{network}` (Wi-Fi, Mobile data, Ethernet, VPN, Offline), `{ringer}`
+  (Ring, Vibrate, Silent), `{dnd}` (Do Not Disturb), `{volume}` media volume
+- phone: `{device}` name, `{model}`, `{android}` version, `{uptime}`, `{storage-free}`,
+  `{storage-total}`, `{memory-free}`
+- `{{` and `}}` show a brace
+
+A section whose variables are all empty (no alarm set, not charging) hides itself. **Symbols**
+opens a picker with every character the section's font has. The preview zooms in with a pinch and
+is drawn sharp at that zoom; drag moves around, and **Whole widget** or a double-tap goes back.
 
 For the whole widget: gap between sections and rows, how sections in a row line up, keep sizes /
 shrink to fit / fill, placement, padding, background color and corners, and what a tap opens.

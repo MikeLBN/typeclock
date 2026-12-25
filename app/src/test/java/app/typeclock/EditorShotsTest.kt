@@ -100,7 +100,7 @@ class EditorShotsTest {
         val d = 2f * (391f / size.first)
         val outW = (size.first * d).roundToInt()
         val outH = (size.second * d).roundToInt()
-        val view = PreviewView(4f, 0.5f, 0.42f).clamped()
+        val view = PreviewView(3f, 0.415f, 0.45f).clamped()
         val dz = d * view.zoom
         val fw = (size.first * dz).roundToInt()
         val fh = (size.second * dz).roundToInt()

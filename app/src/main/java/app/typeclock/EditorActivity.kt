@@ -688,11 +688,11 @@ fun ElementEditor(
             ValueSlider("Anchor", a, 0f..100f, decimals = 1, unit = "% of width", default = 50f, onChange = { onChange(s.copy(anchor = it)) })
         }
         Choice("Line up", listOf(Align.START to "Left", Align.CENTER to "Center", Align.END to "Right"), s.align) { onChange(s.copy(align = it)) }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = { onMove(-1) }, enabled = index > 0) { Text("Earlier") }
-            OutlinedButton(onClick = { onMove(1) }, enabled = index < count - 1) { Text("Later") }
-            OutlinedButton(onClick = onDuplicate, enabled = count < MAX_SECTIONS) { Text("Duplicate") }
-            OutlinedButton(onClick = { confirmDelete = true }, enabled = count > 1) { Text("Delete") }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(onClick = { onMove(-1) }, enabled = index > 0) { Text("Earlier") }
+            TextButton(onClick = { onMove(1) }, enabled = index < count - 1) { Text("Later") }
+            TextButton(onClick = onDuplicate, enabled = count < MAX_SECTIONS) { Text("Duplicate") }
+            TextButton(onClick = { confirmDelete = true }, enabled = count > 1) { Text("Delete") }
         }
     }
     if (confirmDelete) {
@@ -1024,17 +1024,11 @@ private fun StretchControls(s: ElementStyle, info: FontInfo?, fontsVersion: Int,
     val widths = faces.map { it.width }.distinct().sorted()
     val range = if (wdAxis != null) minOf(wdAxis.min, wdAxis.max)..maxOf(wdAxis.min, wdAxis.max) else 50f..200f
     val value = s.stretch ?: own
-    ValueSlider("Stretch (font-stretch)", value, range, decimals = 1, unit = "%", default = own,
+    // a font with one width can't be stretched (the same as CSS), so the control only shows when it can
+    if (wdAxis == null && widths.size < 2) return
+    val word = Stretch.keywords.firstOrNull { abs(it.first - value) < 0.05f }?.second
+    ValueSlider(if (word != null) "Stretch · $word" else "Stretch", value, range, decimals = 1, unit = "%", default = own,
         onChange = { onChange(s.copy(stretch = if (abs(it - own) < 0.05f) null else it)) })
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Stretch.keywords.filter { it.first in range }.forEach { (p, name) ->
-            FilterChip(
-                selected = abs(value - p) < 0.05f,
-                onClick = { onChange(s.copy(stretch = if (abs(p - own) < 0.05f) null else p)) },
-                label = { Text(name) },
-            )
-        }
-    }
 }
 
 const val MAX_SECTIONS = 20
