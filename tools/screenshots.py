@@ -1,5 +1,6 @@
 """The pictures for the README, the website and the wiki: the app as built, installed on Android's emulator and used
-through its own buttons and the home screen's. Nothing in them is drawn by anything else."""
+through its own buttons and the home screen's. Nothing in them is drawn by anything else. The clock is set to the same
+moment at the start of every run, so it reads a minute or two later in the pictures."""
 from device import *
 
 W, H = map(int, re.findall(r"\d+", shell("wm size"))[-2:])
