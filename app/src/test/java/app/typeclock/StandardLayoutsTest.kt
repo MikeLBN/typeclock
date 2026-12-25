@@ -107,4 +107,14 @@ class StandardLayoutsTest {
         ZipInputStream(withFonts.inputStream()).use { z -> var e = z.nextEntry; while (e != null) { names += e.name; e = z.nextEntry } }
         assertTrue("fonts/Thin.ttf" in names)
     }
+
+    @Test
+    fun standInFontsTakeTheWidthOfMikesFonts() {
+        // his script font draws the weekdays 1.877 em wide on average (measured from the font file); the phone's
+        // cursive font, scaled by the layout, should come out about as wide
+        val weekday = script().sections.first { it.name == "Weekday" }
+        val days = (21..27).map { ZonedDateTime.of(2026, 12, it, 12, 0, 0, 0, zone) }
+        val dp = days.map { t -> Renderer.measure(c, weekday.copy(rotation = 0f, boxMode = BoxMode.FONT), Renderer.textOf(weekday, t) { DeviceSnapshot() }, 1f)!!.inkW }.average()
+        assertEquals(1.877 * weekday.size, dp, 1.877 * weekday.size * 0.06)
+    }
 }
