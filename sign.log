@@ -1,0 +1,10 @@
+apksigner: /usr/local/lib/android/sdk/build-tools/37.0.0/apksigner 0.9
+key and certificate match
+Verified using v1 scheme (JAR signing): false
+Verified using v2 scheme (APK Signature Scheme v2): false
+Verified using v3 scheme (APK Signature Scheme v3): true
+Verified using v3.1 scheme (APK Signature Scheme v3.1): false
+Verified using v3.2 scheme (APK Signature Scheme v3.2): false
+Verified using v4 scheme (APK Signature Scheme v4): false
+V3.0 Signer: certificate DN: O=MikeLBN, CN=Typeclock
+V3.0 Signer: key algorithm: EC

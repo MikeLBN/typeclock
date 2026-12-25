@@ -1,0 +1,21 @@
+Performing Streamed Install
+Success
+
+picture 1-old-key-home
+saved before: {'layouts.xml': 'c3dc5452df', 'widgets.xml': '188ca0e04f'} signer: ['Signing KeySets: 56', 'signatures=PackageSignatures{289c808 version:2, signatures:[f76a7504], past signatures:[]}']
+RESULT layout saved before: True
+install over it: Performing Streamed Install
+Success
+RESULT new key installs over the old one: True
+saved after: {'layouts.xml': 'c3dc5452df', 'widgets.xml': '188ca0e04f'} signer: ['Signing KeySets: 57', 'signatures=PackageSignatures{289c808 version:3, signatures:[701e21e4], past signatures:[f76a7504 flags: 17, 701e21e4 flags: 17]}']
+RESULT saved data unchanged by the update: True
+picture 2-new-key-home
+picture 3-new-key-app
+RESULT layout Kept listed after the update: True
+picture 4-new-key-layouts
+old key only over it: Performing Streamed Install
+adb: failed to install apks/oldkey.apk: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package app.typeclock signatures do not match newer version; ignoring!]
+RESULT old key only is refused: True
+still signed by: ['Signing KeySets: 57', 'signatures=PackageSignatures{289c808 version:3, signatures:[701e21e4], past signatures:[f76a7504 flags: 17, 701e21e4 flags: 17]}']
+crashes: []
+SUMMARY {'layout saved before': True, 'new key installs over the old one': True, 'saved data unchanged by the update': True, 'layout Kept listed after the update': True, 'old key only is refused': True}

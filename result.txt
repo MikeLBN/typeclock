@@ -1,0 +1,6 @@
+build: success, emulator: success, script: success, run 4 of 7875c1008f456f3a934eeaf537efadfab183717c
+RESULT layout saved before: True
+RESULT new key installs over the old one: True
+RESULT saved data unchanged by the update: True
+RESULT layout Kept listed after the update: True
+RESULT old key only is refused: True
