@@ -45,7 +45,7 @@ jobs:
       - name: Build the app
         id: code
         continue-on-error: true
-        run: gradle assembleRelease --no-daemon -q -x lintVitalRelease && mkdir -p apk && cp app/build/outputs/apk/release/*.apk apk/
+        run: gradle assembleRelease --no-daemon -q && mkdir -p apk && cp app/build/outputs/apk/release/*.apk apk/
 
       - name: Start the emulator
         id: start
