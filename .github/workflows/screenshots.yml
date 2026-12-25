@@ -7,7 +7,7 @@ name: screenshots
 on:
   push:
     branches: [main]
-    paths: ['tools/**', '.github/workflows/screenshots.yml']
+    paths: ['tools/screenshots.py', 'tools/device.py', '.github/workflows/screenshots.yml']
   workflow_dispatch:
 
 permissions:

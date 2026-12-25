@@ -1,6 +1,14 @@
 # Typeclock
 
-Android home screen widgets for a clock and a date, each styled on its own, in any font.
+Android home screen widgets for the time, the date and anything else the phone can tell, each part in any font, size,
+weight, color and effect, including your own font files.
+
+**[Website](https://mikelbn.github.io/typeclock/)** · **[Wiki](https://github.com/MikeLBN/typeclock/wiki)** · **[Download](https://github.com/MikeLBN/typeclock/releases/latest)**
+
+<img src="docs/img/home.webp" width="200" alt="Three Typeclock widgets on the home screen"> <img src="docs/img/app.webp" width="200" alt="The main screen with your widgets"> <img src="docs/img/library.webp" width="200" alt="The layout library with previews"> <img src="docs/img/editor.webp" width="200" alt="The editor"> <img src="docs/img/styles.webp" width="200" alt="A style tag in the text and its own tab">
+
+Screenshots from Android's emulator, taken by GitHub Actions from the app as built (`tools/screenshots.py`). Script
+weekday names fonts that aren't installed there, so it shows phone fonts in their place.
 
 ## Install
 
@@ -69,8 +77,13 @@ nothing runs while the screen is off; the minute catches up the moment the scree
 ## Build
 
 GitHub Actions runs the unit tests and builds a signed APK on every push to `main`, then
-publishes it as release `v1.0.<run>`. Release builds are shrunk with R8. The signing key is in the repo so every build updates
-the installed app.
+publishes it as release `v1.0.<run>`. Release builds are shrunk with R8. The pictures above come from the `screenshots`
+workflow, the website from `docs/` and the wiki from `wiki/`.
+
+Releases are moving to a signing key that exists only inside the build, made from a repository secret by
+`tools/signkey.py`, with an APK Signature Scheme v3 rotation record (`signing/lineage.bin`) so installed copies update
+without a reinstall. The old key was kept in this repository and is no longer trusted for updates once a phone has a
+release signed with the new one. Install Typeclock only from this repository's Releases page.
 
 ## Disclaimer
 

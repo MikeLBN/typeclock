@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Typeclock: clock widgets in any font</title>
+<meta name="description" content="Typeclock is a free, open source Android app for home screen widgets that show the time, the date and more, each part in any font, size, weight, color and effect.">
+<meta name="theme-color" content="#0e1116">
+<meta property="og:title" content="Typeclock: clock widgets in any font">
+<meta property="og:description" content="Free, open source Android widgets for the time, the date and more, in any font, including your own.">
+<style>
+  :root { --bg: #0e1116; --card: #161b24; --line: #29313f; --text: #eef1f6; --soft: #a9b3c4; --pink: #f5c6ef; --blue: #9cc3f5; }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  a { color: var(--blue); }
+  img { display: block; max-width: 100%; height: auto; }
+  code { font: .9em ui-monospace, "Cascadia Mono", Consolas, "Roboto Mono", monospace; }
+  code.var { color: var(--blue); }
+  code.tag { color: #2b0a2a; background: var(--pink); border-radius: 4px; padding: 0 4px; font-weight: 700; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
+  .top { background: linear-gradient(160deg, #26324a 0%, #1b2130 45%, var(--bg) 100%); }
+  nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; padding: 18px 0; font-size: 15px; }
+  nav b { font-size: 19px; margin-right: auto; letter-spacing: .01em; }
+  nav a { color: var(--soft); text-decoration: none; }
+  nav a:hover, nav a:focus { color: var(--text); }
+  .hero { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 40px 60px; align-items: center; padding: 30px 0 70px; }
+  h1 { font-size: clamp(38px, 7vw, 62px); line-height: 1.08; font-weight: 300; letter-spacing: -.02em; margin: 0 0 18px; }
+  h1 b { font-weight: 600; }
+  h2 { font-size: clamp(27px, 4.4vw, 36px); line-height: 1.2; font-weight: 600; margin: 0 0 10px; }
+  h3 { font-size: 18px; font-weight: 600; margin: 0 0 6px; }
+  p { margin: 0 0 16px; }
+  .lead { font-size: 19px; color: var(--soft); max-width: 34em; }
+  .soft { color: var(--soft); }
+  .small { font-size: 14.5px; color: var(--soft); }
+  .buttons { display: flex; flex-wrap: wrap; gap: 12px; margin: 26px 0 14px; }
+  .btn { padding: 12px 22px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text); text-decoration: none; font-weight: 600; }
+  .btn:hover, .btn:focus { border-color: var(--blue); }
+  .btn.main { background: var(--blue); border-color: var(--blue); color: #0e1116; }
+  .phone { width: 330px; max-width: 88%; margin: 0 auto; border: 9px solid #05070b; border-radius: 42px; overflow: hidden; }
+  section { padding: 60px 0; border-top: 1px solid #1c2330; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 16px; margin-top: 28px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 20px 22px; }
+  .card p { margin: 0; color: var(--soft); font-size: 16px; }
+  .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 28px; margin-top: 30px; }
+  figure { margin: 0; }
+  figure img { border: 1px solid var(--line); border-radius: 18px; width: 100%; }
+  figcaption { margin-top: 10px; color: var(--soft); font-size: 15px; }
+  ol, ul { margin: 0; padding-left: 1.2em; }
+  li { margin: 0 0 9px; }
+  footer { border-top: 1px solid #1c2330; padding: 34px 0 60px; }
+</style>
+</head>
+<body>
+<div class="top"><div class="wrap">
+  <nav><b>Typeclock</b><a href="#features">Features</a><a href="#pictures">Pictures</a><a href="#install">Install</a><a href="https://github.com/MikeLBN/typeclock/wiki">Wiki</a><a href="https://github.com/MikeLBN/typeclock">GitHub</a></nav>
+  <div class="hero">
+    <div>
+      <h1>Clock widgets in <b>any font.</b></h1>
+      <p class="lead">Typeclock puts the time, the date and anything else your phone can tell on the home screen, each part with its own font, size, weight, color and effect. Your own font files too.</p>
+      <div class="buttons"><a class="btn main" href="https://github.com/MikeLBN/typeclock/releases/latest">Download the APK</a><a class="btn" href="https://github.com/MikeLBN/typeclock/wiki">Read the wiki</a></div>
+      <p class="small">Free and open source. Android 9 or newer. No ads, no account, no tracking.</p>
+    </div>
+    <div><img class="phone" src="img/home.webp" width="1080" height="2400" alt="Three Typeclock widgets on an Android home screen"><p class="small" style="text-align:center;margin:14px auto 0;max-width:330px">Three widgets made with the standard layouts, on Android's emulator.</p></div>
+  </div>
+</div></div>
+
+<section id="features"><div class="wrap">
+  <h2>Every part, its own look</h2>
+  <p class="soft">A widget is made of sections. Each one shows any text and variables, and each part of that text can have its own style.</p>
+  <div class="cards">
+    <div class="card"><h3>Sections</h3><p>Up to 20, each on a new row, next to the one before, or on top of it. Anchor one to a point so hours and minutes stay put as the digits change.</p></div>
+    <div class="card"><h3>Variables</h3><p>Time and date in any format, the next alarm, battery, charging, network, ringer, Do Not Disturb, volume, storage, memory and more, with no permissions.</p></div>
+    <div class="card"><h3>Styles</h3><p>Select part of the text, tap <b>+</b>, and it gets a style of its own. Style tags show in <code class="tag">pink</code>, variables in <code class="var">blue</code>.</p></div>
+    <div class="card"><h3>Font features</h3><p>Phone fonts or your own .ttf, .otf and .ttc files. Size, weight, true stretch like CSS <code>font-stretch</code>, italic, letter spacing, case and every variable font axis.</p></div>
+    <div class="card"><h3>Font effects</h3><p>Solid or gradient fill, opacity, fake bold, slant, outline, shadow and glow. Backgrounds with padding and rounded corners, and rotation.</p></div>
+    <div class="card"><h3>Layouts</h3><p>A library with previews, standard layouts to start from, and <code>.typeclock</code> files that carry their fonts. Each widget keeps its last 30 looks.</p></div>
+  </div>
+</div></section>
+
+<section id="pictures"><div class="wrap">
+  <h2>The app</h2>
+  <p class="soft">Taken on Android's emulator from the app as built, at 20:17 on December 24. The Script weekday layout names fonts that aren't installed there, so it shows phone fonts in their place.</p>
+  <div class="shots">
+    <figure><img src="img/app.webp" width="1080" height="2400" alt="The main screen with the widgets on the home screen" loading="lazy"><figcaption>Your widgets: tap one to restyle it.</figcaption></figure>
+    <figure><img src="img/library.webp" width="1080" height="2400" alt="The layout library with previews" loading="lazy"><figcaption>The layout library. Tap one to apply it.</figcaption></figure>
+    <figure><img src="img/editor.webp" width="1080" height="2400" alt="The editor with the preview and a section's settings" loading="lazy"><figcaption>The editor: a preview you can pinch to zoom, the sections, then each section's settings.</figcaption></figure>
+    <figure><img src="img/styles.webp" width="1080" height="2400" alt="A new style in the text and its own tab" loading="lazy"><figcaption>Tap <b>+</b> and a style tag goes into the text, with its own tab of settings.</figcaption></figure>
+  </div>
+</div></section>
+
+<section id="install"><div class="wrap">
+  <h2>Install</h2>
+  <ol>
+    <li>On the phone, open the <a href="https://github.com/MikeLBN/typeclock/releases/latest">newest release</a> and download <code>typeclock-1.0.N.apk</code>.</li>
+    <li>Open it. Android asks once to allow installs from your browser or file manager.</li>
+    <li>In the app, tap <b>Clock + date</b>, <b>Clock</b> or <b>Date</b> to put a widget on the home screen.</li>
+  </ol>
+  <p class="soft" style="margin-top:16px">Newer releases install over the old one and keep your widgets. The <a href="https://github.com/MikeLBN/typeclock/wiki">wiki</a> covers every setting.</p>
+</div></section>
+
+<footer><div class="wrap">
+  <p class="small">Made by Claude, Anthropic's AI model, directed by MikeLBN. Provided as is, without warranty of any kind. <a href="https://github.com/MikeLBN/typeclock">Source code</a> · <a href="https://github.com/MikeLBN/typeclock/issues">Issues</a></p>
+</div></footer>
+</body>
+</html>
