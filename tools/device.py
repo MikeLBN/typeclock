@@ -62,8 +62,25 @@ def press(text, wait=15, must=True):
 
 
 def start(activity=".MainActivity"):
+    """Opens the app at the top of its main screen."""
     shell(f"am start -W -n {APP}/{activity}")
-    time.sleep(4)
+    time.sleep(3)
+    w, h = map(int, re.findall(r"\d+", shell("wm size"))[-2:])
+    for _ in range(4):
+        shell(f"input swipe {w // 2} {h // 4} {w // 2} {h * 3 // 4} 300")
+    time.sleep(1.5)
+
+
+def place(button):
+    """Adds a widget with the app's own button and the home screen's dialog, trying again if the dialog is slow."""
+    for _ in range(3):
+        press(button)
+        if press("(?i)Add to home screen|Add automatically|Add", wait=10, must=False):
+            time.sleep(6)
+            return True
+    shot("stuck-pin")
+    print("no dialog to add the widget")
+    return False
 
 
 def bounds(n): return list(map(int, re.findall(r"\d+", n["bounds"])))

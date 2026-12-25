@@ -49,7 +49,8 @@ jobs:
           # a version above every release, so only the signature can make an install fail
           GITHUB_RUN_NUMBER=900 gradle assembleRelease --no-daemon -q
           cp app/build/outputs/apk/release/*.apk apks/oldkey.apk
-          gh release download --pattern '*.apk' --dir old && ls old
+          # the last release before the switch, as installed on phones now
+          gh release download v1.0.36 --pattern '*.apk' --dir old && ls old
           signer=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
           echo "apksigner: $signer $($signer --version)" | tee -a shots/sign.log
           keytool -genkeypair -keystore new.p12 -storetype PKCS12 -alias typeclock -keyalg RSA -keysize 3072 -validity 20000 \
@@ -58,10 +59,12 @@ jobs:
           new="--ks new.p12 --ks-pass pass:testpass --ks-key-alias typeclock --key-pass pass:testpass"
           $signer rotate --out lineage.bin --old-signer $old --set-rollback false --new-signer $new 2>&1 | tee -a shots/sign.log
           # the way later builds would sign: the new key alone, with the rotation record
-          if $signer sign $new --lineage lineage.bin --rotation-min-sdk-version 28 --v4-signing-enabled false --out apks/rotated.apk apks/oldkey.apk 2>&1 | tee -a shots/sign.log; [ -f apks/rotated.apk ]; then
+          # (no v1 signature: Android 9 and newer read v2 and v3 only, and v1 would need the old key)
+          if $signer sign $new --lineage lineage.bin --rotation-min-sdk-version 28 --v1-signing-enabled false --v4-signing-enabled false --out apks/rotated.apk apks/oldkey.apk >> shots/sign.log 2>&1; then
             echo "signed with the new key alone" | tee -a shots/sign.log
           else
-            $signer sign $old --next-signer $new --lineage lineage.bin --rotation-min-sdk-version 28 --v4-signing-enabled false --out apks/rotated.apk apks/oldkey.apk 2>&1 | tee -a shots/sign.log
+            rm -f apks/rotated.apk
+            $signer sign $old --next-signer $new --lineage lineage.bin --rotation-min-sdk-version 28 --v4-signing-enabled false --out apks/rotated.apk apks/oldkey.apk >> shots/sign.log 2>&1
             echo "signed with the old key, then the new one" | tee -a shots/sign.log
           fi
           $signer verify -v --print-certs apks/rotated.apk 2>&1 | grep -vi 'warning' | head -40 | tee -a shots/sign.log

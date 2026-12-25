@@ -29,10 +29,7 @@ def signer(): return re.findall(r"signatures=PackageSignatures\{[^}]*\}|Signing 
 print(adb("install", device.apk))
 shell(f"appops set {APP} SCHEDULE_EXACT_ALARM allow")
 start()
-press("Clock \\+ date")
-time.sleep(3)
-press("(?i)Add to home screen|Add automatically|Add", wait=20)
-time.sleep(6)
+place("Clock \\+ date")
 if find("More"):
     shell("input keyevent BACK"); time.sleep(2)
 start()

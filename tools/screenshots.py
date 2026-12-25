@@ -34,14 +34,16 @@ def scroll_to(text, tries=8):
 def in_editor(): return bool(find("Master") or find("Section") or find("Earlier versions"))
 
 
-def place(button):
+def add(button):
     """Adds a widget with the app's own button, the way a person would."""
     start()
-    press(button)
-    time.sleep(3)
-    shot_once("pin-" + button.replace(" ", "").replace("\\+", "-"))
-    press("(?i)Add to home screen|Add automatically|Add", wait=20)
-    time.sleep(6)
+    if not taken:
+        press(button)
+        time.sleep(3)
+        shot_once("pin-dialog")
+        shell("input keyevent BACK")
+        time.sleep(2)
+    place(button)
     # some home screens open the widget's editor once it's placed
     if in_editor():
         shot_once("editor-on-place")
@@ -79,11 +81,11 @@ def apply_layout(name, widget=None):
 
 start()
 shot("app-first")
-place("Clock \\+ date")
+add("Clock \\+ date")
 apply_layout("Script weekday")
-place("Clock")
+add("Clock")
 apply_layout("Stacked", widget=1)
-place("Date")
+add("Date")
 home()
 time.sleep(3)
 shot("home")
