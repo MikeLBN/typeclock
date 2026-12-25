@@ -20,7 +20,7 @@ data class TagStyle(val name: String, val set: JsonObject = JsonObject(emptyMap(
 object Tags {
     /** The settings a tag can change: everything about how letters look. Placement stays with the section. */
     val KEYS = listOf(
-        "font", "ttcIndex", "fallbackFont", "size", "weight", "italic", "axes", "features", "extraFeatures",
+        "font", "ttcIndex", "fallbackFont", "fallbackScale", "size", "weight", "italic", "axes", "features", "extraFeatures",
         "letterSpacing", "stretch", "slant", "fakeBold", "textCase", "fillEnabled", "fillMode", "color", "color2",
         "gradientAngle", "opacity", "strokeWidth", "strokeColor", "shadowRadius", "shadowDx", "shadowDy", "shadowColor",
     )
@@ -37,6 +37,8 @@ object Tags {
     fun merge(s: ElementStyle, set: JsonObject): ElementStyle {
         if (set.isEmpty()) return s
         val o = json(s).toMutableMap()
+        // a style with a font of its own doesn't take the section's fallback for its font
+        if ("font" in set) { o["fallbackFont"] = JsonNull; o["fallbackScale"] = JsonNull }
         for ((k, v) in set) if (k in KEYS) o[k] = v
         return runCatching { full.decodeFromJsonElement(ElementStyle.serializer(), JsonObject(o)) }.getOrElse { s }
     }

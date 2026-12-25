@@ -53,6 +53,7 @@ data class ElementStyle(
     val accentOpacity: Float = 0.5f,
     val anchor: Float? = null,             // % of the widget's width where its Line up edge sits; null = in the row's flow
     val fallbackFont: String? = null,      // a phone font to use while the imported font isn't on this phone
+    val fallbackScale: Float? = null,      // the fallback's size against the imported font's, so it takes the same width
     val tags: List<TagStyle> = emptyList(), // text styles for parts of the text: {name}…{/name}
     val locale: String = "",              // BCP-47 tag, "" = phone language
     val textCase: TextCase = TextCase.AS_IS,

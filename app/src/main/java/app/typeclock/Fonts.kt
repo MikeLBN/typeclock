@@ -209,7 +209,9 @@ object Fonts {
 
     /** The section as it can be drawn here: its own font, or its fallback while that's missing. */
     fun usable(c: Context, s: ElementStyle): ElementStyle =
-        if (missing(c, s.font)) s.copy(font = s.fallbackFont ?: "sys:sans-serif", ttcIndex = 0, axes = emptyMap()) else s
+        if (missing(c, s.font)) {
+            s.copy(font = s.fallbackFont ?: "sys:sans-serif", ttcIndex = 0, axes = emptyMap(), size = s.size * (s.fallbackScale ?: 1f).coerceIn(0.2f, 5f))
+        } else s
 
     /** Copies a picked file into the app. Returns the new font's ref, or throws with a readable message. */
     fun import(c: Context, uri: Uri): String {

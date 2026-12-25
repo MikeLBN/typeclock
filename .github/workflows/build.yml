@@ -99,7 +99,7 @@ jobs:
           mkdir -p /tmp/log && cd /tmp/log
           git init -q && git checkout -q -b ci-log
           { echo "run ${{ github.run_number }} · ${{ github.sha }} · $result"; echo; grep -E "^e: |error:|FAILURE|What went wrong|FAILED|BUILD (SUCCESSFUL|FAILED)" -A3 "$GITHUB_WORKSPACE/build.log" | head -200; echo; echo "---- last lines ----"; tail -80 "$GITHUB_WORKSPACE/build.log"; } > result.txt || true
-          if [ -d "$GITHUB_WORKSPACE/app/build/test-renders" ]; then mkdir -p renders && cp "$GITHUB_WORKSPACE"/app/build/test-renders/*.png renders/ 2>/dev/null || true; fi
+          if [ -d "$GITHUB_WORKSPACE/app/build/test-renders" ]; then mkdir -p renders && cp "$GITHUB_WORKSPACE"/app/build/test-renders/*.png "$GITHUB_WORKSPACE"/app/build/test-renders/*.txt renders/ 2>/dev/null || true; fi
           git add -A
           git -c user.name=ci -c user.email=ci@typeclock commit -q -m "run ${{ github.run_number }}: $result"
           git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" ci-log

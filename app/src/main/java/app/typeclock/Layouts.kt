@@ -15,6 +15,7 @@ import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import kotlin.math.roundToInt
 
 /**
  * Saved layouts: whole widget styles kept by name, to reuse on any widget. A layout exports as one
@@ -63,9 +64,12 @@ object Layouts {
     /** Writes the layout and the imported fonts it uses into one zip file. */
     /** Records, for each imported font, the phone font to use where that font isn't installed. */
     fun withFallbacks(c: Context, s: WidgetStyle): WidgetStyle = s.copy(sections = s.sections.map { x0 ->
-        val x = if (x0.font.startsWith("file:") && x0.fallbackFont == null && !Fonts.missing(c, x0.font)) {
+        var x = if (x0.font.startsWith("file:") && x0.fallbackFont == null && !Fonts.missing(c, x0.font)) {
             x0.copy(fallbackFont = Fonts.fallbackFor(Fonts.info(c, x0.font, x0.ttcIndex)))
         } else x0
+        if (x.font.startsWith("file:") && x.fallbackScale == null && !Fonts.missing(c, x.font)) {
+            x = x.copy(fallbackScale = fallbackScale(c, x))
+        }
         x.copy(tags = x.tags.map { t ->
             val f = Tags.fontOf(t)
             if (f != null && f.startsWith("file:") && t.set["fallbackFont"].let { it == null || it is JsonNull } && !Fonts.missing(c, f)) {
@@ -73,6 +77,17 @@ object Layouts {
             } else t
         })
     })
+
+    /**
+     * How much bigger or smaller the fallback has to be drawn to take the width the imported font takes, measured
+     * on the section's own text (with a sample when it's empty), so a layout keeps its shape on a phone without it.
+     */
+    fun fallbackScale(c: Context, x: ElementStyle): Float? = runCatching {
+        val text = Template.plain(Tags.render(x, java.time.ZonedDateTime.now(), Renderer.snapshotFor(c)).orEmpty()).ifBlank { "Typeclock 0123456789" }
+        val own = Renderer.paintFor(c, x.copy(size = 100f), 1f).measureText(text)
+        val stand = Renderer.paintFor(c, x.copy(size = 100f, font = x.fallbackFont ?: "sys:sans-serif", ttcIndex = 0, axes = emptyMap()), 1f).measureText(text)
+        if (own > 0f && stand > 0f) ((own / stand) * 1000f).roundToInt() / 1000f else null
+    }.getOrNull()?.coerceIn(0.2f, 5f)
 
     fun export(c: Context, name: String, s0: WidgetStyle, uri: Uri, includeFonts: Boolean = true) {
         val s = withFallbacks(c, s0)
