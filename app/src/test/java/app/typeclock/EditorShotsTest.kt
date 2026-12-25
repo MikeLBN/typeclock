@@ -33,7 +33,7 @@ import kotlin.math.roundToInt
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [28], qualifiers = "w411dp-h900dp-xhdpi")
+@Config(sdk = [34], qualifiers = "w411dp-h900dp-xhdpi")
 class EditorShotsTest {
     private val out = File("build/test-renders").also { it.mkdirs() }
     private val now = ZonedDateTime.of(2026, 12, 24, 20, 17, 0, 0, ZoneId.of("Europe/Warsaw"))
@@ -49,12 +49,16 @@ class EditorShotsTest {
     )
 
     private fun shoot(name: String, content: @androidx.compose.runtime.Composable () -> Unit): Bitmap {
-        val act = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        // drawn in software: the test machine can't run Android's GPU drawing thread
+        val ctrl = Robolectric.buildActivity(MainActivity::class.java).create()
+        val act = ctrl.get()
+        act.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED)
         val cv = ComposeView(act)
         cv.setContent { AppTheme { Column(Modifier.width(411.dp).background(MaterialTheme.colorScheme.background)) { content() } } }
         val sv = ScrollView(act)
         sv.addView(cv)
         act.setContentView(sv)
+        ctrl.start().resume().visible()
         shadowOf(Looper.getMainLooper()).idle()
         val w = (411 * act.resources.displayMetrics.density).roundToInt()
         repeat(2) {
