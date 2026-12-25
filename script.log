@@ -1,0 +1,15 @@
+picture app-first
+picture pin-dialog
+picture apply-choose
+widgets to pick from: ['Clock + date widget', 'Clock widget']
+picture home
+picture home-2
+picture app-widgets
+picture app-library
+picture editor
+picture editor-section
+picture editor-tabs
+picture editor-new-style
+picture editor-style-tag
+crashes: []
+pictures: ['apply-choose', 'pin-dialog']
