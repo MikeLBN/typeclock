@@ -99,18 +99,17 @@ shot("app-widgets")
 up(3)
 shot("app-library")
 
-# the editor of the Script weekday widget
+# the editor of the Stacked widget
 start()
-press("(?s).*Clock \\+ date widget.*")
+press("(?s).*Clock widget.*")
 time.sleep(5)
 shot("editor")
-press("Hours", must=False)
+press("Minutes", must=False)
 time.sleep(2)
-shot("editor-hours")
-n = None
+shot("editor-section")
 for _ in range(10):
     n = find("Master")
-    if n and bounds(n)[1] < H * 0.85:
+    if n and bounds(n)[1] < H * 0.8:
         break
     shell(f"input swipe {W // 2} {H * 85 // 100} {W // 2} {H * 55 // 100} 600")
     time.sleep(1.2)
@@ -118,5 +117,8 @@ shot("editor-tabs")
 if press("\\+", wait=3, must=False):
     time.sleep(2)
     shot("editor-new-style")
+    shell(f"input swipe {W // 2} {H * 40 // 100} {W // 2} {H * 75 // 100} 600")
+    time.sleep(1.5)
+    shot("editor-style-tag")
 crashes()
 print("pictures:", sorted(taken))
