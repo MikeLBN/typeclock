@@ -42,6 +42,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -548,11 +549,17 @@ internal fun PreviewArea(
                 Box(Modifier.size(width = 44.dp, height = 5.dp).background(Color(0x88FFFFFF), RoundedCornerShape(3.dp)))
             }
         }
+        // readable on each backdrop: dark letters on the light one, light letters on the others
+        val ink = if (bg == 1) Color(0xDD000000) else Color(0xEEFFFFFF)
         Row(Modifier.padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             previewBackgrounds.forEachIndexed { i, name ->
-                FilterChip(selected = bg == i, onClick = { onBg(i) }, label = { Text(name, fontSize = 12.sp) })
+                FilterChip(
+                    selected = bg == i, onClick = { onBg(i) }, label = { Text(name, fontSize = 12.sp) },
+                    colors = FilterChipDefaults.filterChipColors(labelColor = ink),
+                    border = FilterChipDefaults.filterChipBorder(enabled = true, selected = bg == i, borderColor = ink.copy(alpha = 0.6f)),
+                )
             }
-            Text("Pinch to zoom", fontSize = 11.sp, color = Color(0xAAFFFFFF), modifier = Modifier.weight(1f))
+            Text("Pinch to zoom", fontSize = 11.sp, color = ink.copy(alpha = 0.75f), modifier = Modifier.weight(1f))
         }
     }
 }
