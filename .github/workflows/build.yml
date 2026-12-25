@@ -11,6 +11,8 @@ permissions:
 jobs:
   apk:
     runs-on: ubuntu-latest
+    env:
+      SEED_SET: ${{ secrets.TYPECLOCK_SIGNING_SEED != '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -28,6 +30,38 @@ jobs:
         run: |
           set -o pipefail
           gradle testReleaseUnitTest assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
+
+      # Once the secret TYPECLOCK_SIGNING_SEED is set, releases are signed with the key made from it (APK Signature
+      # Scheme v3), with a rotation record from the old key so installed copies update without a reinstall.
+      # The key exists only inside this step and is never written to the repository, the log or the release.
+      - name: Sign with the new key
+        if: success() && env.SEED_SET == 'true'
+        env:
+          TYPECLOCK_SIGNING_SEED: ${{ secrets.TYPECLOCK_SIGNING_SEED }}
+        run: |
+          set -e
+          pip install -q cryptography
+          signer=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
+          umask 077
+          k="$RUNNER_TEMP/key"; mkdir -p "$k"; trap 'rm -rf "$k"' EXIT
+          python3 tools/signkey.py key "$k/new.pk8"
+          if [ ! -f signing/lineage.bin ]; then
+            # first time: the certificate and the rotation record, both public, signed off by the old key
+            mkdir -p signing
+            python3 tools/signkey.py cert signing/new-cert.der
+            $signer rotate --out signing/lineage.bin \
+              --old-signer --ks app/typeclock.jks --ks-pass pass:typeclock --ks-key-alias typeclock --key-pass pass:typeclock --set-rollback false \
+              --new-signer --key "$k/new.pk8" --cert signing/new-cert.der
+            git add signing/new-cert.der signing/lineage.bin
+            git -c user.name=ci -c user.email=ci@typeclock commit -q -m "Signing: certificate and rotation record for the new key"
+            git push -q "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" HEAD:main
+          fi
+          python3 tools/signkey.py check "$k/new.pk8" signing/new-cert.der
+          apk=app/build/outputs/apk/release/app-release.apk
+          $signer sign --key "$k/new.pk8" --cert signing/new-cert.der --lineage signing/lineage.bin --rotation-min-sdk-version 28 \
+            --v1-signing-enabled false --v2-signing-enabled false --v4-signing-enabled false --out "$RUNNER_TEMP/signed.apk" "$apk"
+          mv "$RUNNER_TEMP/signed.apk" "$apk"
+          $signer verify -v --print-certs "$apk" | grep -E '^Verified using v3 |Signer #|certificate DN' || true
 
       - name: Keep the test renders
         if: always()
