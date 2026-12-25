@@ -157,7 +157,7 @@ object Renderer {
         val info = r.info
         val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG)
         p.typeface = Fonts.typeface(c, s, r)
-        p.textSize = (s.size * density).coerceIn(1f, 5000f)
+        p.textSize = (s.size * density).coerceIn(1f, 40000f)
         p.letterSpacing = s.letterSpacing
         // Unhinted outlines scale exactly, so text shrunk to fit lands where it was measured.
         p.hinting = Paint.HINTING_OFF
@@ -488,11 +488,17 @@ object Renderer {
         return place(a, style.layout, w, h, density).fit >= 0.999f
     }
 
-    fun render(c: Context, style: WidgetStyle, now: ZonedDateTime, w: Int, h: Int, density: Float): Bitmap {
+    /**
+     * Draws the widget at w×h. With a crop, only the outW×outH part starting at (cropX, cropY) is
+     * drawn, at full sharpness: the editor's zoomed-in preview.
+     */
+    fun render(c: Context, style: WidgetStyle, now: ZonedDateTime, w: Int, h: Int, density: Float,
+               cropX: Int = 0, cropY: Int = 0, outW: Int = w, outH: Int = h): Bitmap {
         val bw = max(1, w)
         val bh = max(1, h)
-        val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+        val bmp = Bitmap.createBitmap(max(1, outW), max(1, outH), Bitmap.Config.ARGB_8888)
         val cv = Canvas(bmp)
+        cv.translate(-cropX.toFloat(), -cropY.toFloat())
         val l = style.layout
         if (Color.alpha(l.bgColor) > 0) {
             val bp = Paint(Paint.ANTI_ALIAS_FLAG)

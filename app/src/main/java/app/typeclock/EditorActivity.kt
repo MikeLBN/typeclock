@@ -74,6 +74,15 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.material3.Surface
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -147,7 +156,7 @@ class EditorActivity : ComponentActivity() {
 }
 
 private val textPresets = listOf(
-    "{time:HH:mm}", "{time:HH}:{accent}{time:mm}{/accent}", "{time:h:mm a}", "{time:HH}\n{time:mm}", "{date:EEEE, d MMMM}", "{date:EEE d MMM}",
+    "{time:HH:mm}", "{time:h:mm a}", "{time:HH}\n{time:mm}", "{date:EEEE, d MMMM}", "{date:EEE d MMM}",
     "{date:dd.MM.yyyy}", "{date:EEEE}", "Week {date:w}", "{battery}%", "{battery}% {charging}",
     "Alarm {alarm:EEE HH:mm}", "{network}", "{storage-free} free",
 )
@@ -209,7 +218,11 @@ fun EditorScreen(id: Int, initial: WidgetStyle, onStyle: (WidgetStyle) -> Unit, 
     var fits by remember { mutableStateOf(true) }
     // how much the preview is enlarged over the real widget, set by the space the preview gets
     var zoom by remember { mutableFloatStateOf(1f) }
-    val preview by produceState<Bitmap?>(null, style, now, fontsVersion, snapNow, zoom) {
+    // zoomed into the content: how far, and the widget point (as fractions) at the preview's center
+    var view by remember { mutableStateOf(PreviewView()) }
+    val preview by produceState<Shown?>(null, style, now, fontsVersion, snapNow, zoom, view) {
+        val v = view
+        kotlinx.coroutines.delay(30)   // while pinching, only the last position is drawn
         value = withContext(Dispatchers.Default) {
             runCatching {
                 fits = Renderer.fits(app, style, now, (size.first * density).roundToInt(), (size.second * density).roundToInt(), density)
@@ -217,7 +230,15 @@ fun EditorScreen(id: Int, initial: WidgetStyle, onStyle: (WidgetStyle) -> Unit, 
                 var d = density * zoom
                 val px = size.first * size.second * d * d
                 if (px > 6_000_000f) d *= kotlin.math.sqrt(6_000_000f / px)
-                Renderer.render(app, style, now, (size.first * d).roundToInt(), (size.second * d).roundToInt(), d)
+                val outW = (size.first * d).roundToInt()
+                val outH = (size.second * d).roundToInt()
+                // zoomed: drawn again at the zoomed size, only the part that shows
+                val dz = d * v.zoom
+                val fw = (size.first * dz).roundToInt()
+                val fh = (size.second * dz).roundToInt()
+                val x = (v.cx * fw - outW / 2f).roundToInt().coerceIn(0, max(0, fw - outW))
+                val y = (v.cy * fh - outH / 2f).roundToInt().coerceIn(0, max(0, fh - outH))
+                Shown(Renderer.render(app, style, now, fw, fh, dz, x, y, outW, outH), v)
             }.getOrNull()
         }
     }
@@ -342,7 +363,7 @@ fun EditorScreen(id: Int, initial: WidgetStyle, onStyle: (WidgetStyle) -> Unit, 
         },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().imePadding()) {
-            PreviewArea(preview, size, previewBg, onZoom = { zoom = it }) { previewBg = it }
+            PreviewArea(preview, view, size, previewBg, onZoom = { zoom = it }, onView = { view = it }) { previewBg = it }
             if (!fits) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -410,8 +431,26 @@ fun ElementStyle.withFont(ref: String) = copy(font = ref, ttcIndex = 0, axes = e
 
 private val previewBackgrounds = listOf("Dark", "Light", "Colorful")
 
+/** How far the preview is zoomed into the widget, and the widget point (as fractions) at its center. */
+data class PreviewView(val zoom: Float = 1f, val cx: Float = 0.5f, val cy: Float = 0.5f) {
+    /** Keeps the view inside the widget. */
+    fun clamped(): PreviewView {
+        val z = zoom.coerceIn(1f, MAX_ZOOM)
+        val half = 0.5f / z
+        return PreviewView(z, cx.coerceIn(half, 1f - half), cy.coerceIn(half, 1f - half))
+    }
+}
+
+/** A drawn preview and the view it was drawn for. */
+class Shown(val bmp: Bitmap, val view: PreviewView)
+
+const val MAX_ZOOM = 8f
+
 @Composable
-private fun PreviewArea(bmp: Bitmap?, size: Pair<Float, Float>, bg: Int, onZoom: (Float) -> Unit, onBg: (Int) -> Unit) {
+internal fun PreviewArea(
+    shown: Shown?, view: PreviewView, size: Pair<Float, Float>, bg: Int,
+    onZoom: (Float) -> Unit, onView: (PreviewView) -> Unit, onBg: (Int) -> Unit,
+) {
     val brush = when (bg) {
         1 -> Brush.linearGradient(listOf(Color(0xFFECEFF4), Color(0xFFCFD8E3)))
         2 -> Brush.linearGradient(listOf(Color(0xFF3A1C71), Color(0xFFD76D77), Color(0xFFFFAF7B)))
@@ -419,13 +458,14 @@ private fun PreviewArea(bmp: Bitmap?, size: Pair<Float, Float>, bg: Int, onZoom:
     }
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("editor", android.content.Context.MODE_PRIVATE) }
-    // 1 = fit the screen's width (and 45% of its height); dragging the handle or pinching changes it
+    // 1 = fit the screen's width (and 45% of its height); dragging the bar changes it
     var scale by remember { mutableFloatStateOf(prefs.getFloat("previewScale", 1f)) }
     fun save() = prefs.edit().putFloat("previewScale", scale).apply()
     val screenH = LocalConfiguration.current.screenHeightDp.toFloat()
     val fitMaxH = (screenH * 0.45f).dp
     val ratio = (size.first / size.second).coerceIn(0.1f, 20f)
     val pxPerDp = LocalDensity.current.density
+    val latest by rememberUpdatedState(view)
     Column(Modifier.fillMaxWidth().background(brush).padding(start = 8.dp, end = 8.dp, top = 8.dp)) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             var fw = maxWidth
@@ -445,21 +485,55 @@ private fun PreviewArea(bmp: Bitmap?, size: Pair<Float, Float>, bg: Int, onZoom:
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
-                    Modifier.size(w, h).border(1.dp, Color(0x55FFFFFF))
-                        .pointerInput(Unit) { detectTapGestures(onDoubleTap = { scale = 1f; save() }) }
+                    Modifier.size(w, h).clipToBounds().border(1.dp, Color(0x55FFFFFF))
+                        .pointerInput(Unit) { detectTapGestures(onDoubleTap = { onView(PreviewView()) }) }
                         .pointerInput(Unit) {
-                            detectTransformGestures { _, _, zoom, _ ->
-                                if (zoom != 1f) { scale = (scale * zoom).coerceIn(0.3f, top); save() }
+                            // pinch zooms into the widget around the fingers; a drag moves around it
+                            detectTransformGestures { centroid, pan, zoomBy, _ ->
+                                val v = latest
+                                val pw = this.size.width.toFloat()
+                                val ph = this.size.height.toFloat()
+                                val nz = (v.zoom * zoomBy).coerceIn(1f, MAX_ZOOM)
+                                val ux = v.cx + (centroid.x - pw / 2f) / (v.zoom * pw)
+                                val uy = v.cy + (centroid.y - ph / 2f) / (v.zoom * ph)
+                                val next = PreviewView(
+                                    nz,
+                                    ux - (centroid.x - pw / 2f) / (nz * pw) - pan.x / (nz * pw),
+                                    uy - (centroid.y - ph / 2f) / (nz * ph) - pan.y / (nz * ph),
+                                ).clamped()
+                                if (next != v) onView(next)
                             }
                         },
                 ) {
-                    if (bmp != null) {
-                        Image(bmp.asImageBitmap(), "Widget preview", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                    if (shown != null) {
+                        // until the new drawing is ready, the last one is moved and scaled to match
+                        val b = shown.view
+                        Image(
+                            shown.bmp.asImageBitmap(), "Widget preview",
+                            Modifier.fillMaxSize().graphicsLayer {
+                                val k = view.zoom / b.zoom
+                                scaleX = k; scaleY = k
+                                translationX = (b.cx - view.cx) * view.zoom * this.size.width
+                                translationY = (b.cy - view.cy) * view.zoom * this.size.height
+                            },
+                            contentScale = ContentScale.Fit,
+                        )
+                    }
+                    if (view.zoom > 1.01f) {
+                        Surface(
+                            onClick = { onView(PreviewView()) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xCC000000),
+                            contentColor = Color.White,
+                            modifier = Modifier.align(Alignment.TopEnd).padding(6.dp),
+                        ) {
+                            Text("${fmtNum(view.zoom, 1)}×  Whole widget", Modifier.padding(horizontal = 10.dp, vertical = 5.dp), fontSize = 12.sp)
+                        }
                     }
                 }
             }
             Spacer(Modifier.height(h))
-            // drag handle under the preview
+            // drag bar under the preview resizes it
             Box(
                 Modifier.fillMaxWidth().padding(top = h).height(26.dp)
                     .pointerInput(Unit) {
@@ -478,8 +552,45 @@ private fun PreviewArea(bmp: Bitmap?, size: Pair<Float, Float>, bg: Int, onZoom:
             previewBackgrounds.forEachIndexed { i, name ->
                 FilterChip(selected = bg == i, onClick = { onBg(i) }, label = { Text(name, fontSize = 12.sp) })
             }
-            Text("Drag the bar or pinch to resize. Double-tap to fit.", fontSize = 11.sp, color = Color(0xAAFFFFFF), modifier = Modifier.weight(1f))
+            Text("Pinch to zoom", fontSize = 11.sp, color = Color(0xAAFFFFFF), modifier = Modifier.weight(1f))
         }
+    }
+}
+
+/**
+ * Colors the text field's markup: style tags as filled pills, variables in the accent color, so the
+ * two never look alike. The text itself doesn't change.
+ */
+private class Markup(val tags: Set<String>, val tagBg: Color, val tagFg: Color, val varFg: Color) : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val b = AnnotatedString.Builder(text.text)
+        MARKUP.findAll(text.text).forEach { m ->
+            val v = m.value
+            if (v == "{{" || v == "}}") return@forEach
+            val body = v.substring(1, v.length - 1).trim()
+            val name = body.removePrefix("/").trim().lowercase()
+            val style = if (':' !in body && name in tags) SpanStyle(background = tagBg, color = tagFg, fontWeight = FontWeight.Bold)
+            else SpanStyle(color = varFg)
+            b.addStyle(style, m.range.first, m.range.last + 1)
+        }
+        return TransformedText(b.toAnnotatedString(), OffsetMapping.Identity)
+    }
+    override fun equals(other: Any?) = other is Markup && other.tags == tags && other.tagBg == tagBg && other.varFg == varFg
+    override fun hashCode() = tags.hashCode()
+}
+
+private val MARKUP = Regex("\\{\\{|\\}\\}|\\{[^{}]*\\}")
+
+/** A style's name drawn as a tag, the same way it shows in the text. */
+@Composable
+private fun StyleTagChip(name: String, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(6.dp),
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+    ) {
+        Text("{$name}", Modifier.padding(horizontal = 10.dp, vertical = 6.dp), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
@@ -497,69 +608,89 @@ fun ElementEditor(
     onMove: (Int) -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
+    startTab: String? = null,
 ) {
     val ctx = LocalContext.current
-    var styling by remember(index) { mutableStateOf<String?>(null) }
-    var renaming by remember(index) { mutableStateOf<String?>(null) }
-    var tagMenu by remember { mutableStateOf(false) }
-    val stylingNow = styling?.takeIf { it in Tags.listed(s) }
-    if (stylingNow != null) {
-        // a tag's look: the same letter settings as the section, starting from the section's values
-        Section("Tag {$stylingNow}", initiallyOpen = true) {
-            Hint("For text between {$stylingNow} and {/$stylingNow}. Settings you don't change follow the section.")
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Button(onClick = { styling = null }) { Text("Done") }
-                TextButton(onClick = { onChange(Tags.withLook(s, stylingNow, s)) }) { Text("Match the section") }
-            }
-        }
-        TextStyleSections(Tags.look(s, stylingNow), tag = true, fontsVersion = fontsVersion, onImport = onImport) {
-            onChange(Tags.withLook(s, stylingNow, it))
-        }
-        return
-    }
-    var showHelp by remember { mutableStateOf(false) }
+    var showFormats by remember { mutableStateOf(false) }
     var showVars by remember { mutableStateOf(false) }
     var showSymbols by remember { mutableStateOf(false) }
-    val sectionFamily = remember(s.font, s.ttcIndex, fontsVersion) { FontFamily(Fonts.base(ctx, s.font, s.ttcIndex)) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var styleTab by remember(index) { mutableStateOf(startTab) }   // null = Master
+    var renaming by remember(index) { mutableStateOf<String?>(null) }
+    val styles = Tags.listed(s)
+    val sectionFamily = remember(s.font, s.ttcIndex, fontsVersion) { FontFamily(Fonts.base(ctx, s.font, s.ttcIndex)) }
 
+    // the text field's state lives here, so the style + button can wrap what's selected
+    var field by remember(index) { mutableStateOf(TextFieldValue(s.text, TextRange(s.text.length))) }
+    LaunchedEffect(s.text) {
+        if (s.text != field.text) field = TextFieldValue(s.text, TextRange(s.text.length))
+    }
+    fun cur() = if (field.text == s.text) field else TextFieldValue(s.text, TextRange(s.text.length))
+    // adds at the cursor (or the end) and never removes anything already there, even selected text
+    fun insert(token: String) {
+        val c = cur()
+        val at = c.selection.max.coerceIn(0, c.text.length)
+        val before = c.text.getOrNull(at - 1)
+        val after = c.text.getOrNull(at)
+        val add = (if (before != null && !before.isWhitespace()) " " else "") + token +
+            (if (after != null && !after.isWhitespace()) " " else "")
+        val t = c.text.substring(0, at) + add + c.text.substring(at)
+        field = TextFieldValue(t, TextRange(at + add.length))
+        onChange(s.copy(text = t))
+    }
+    // wraps the selected text in {name}…{/name}, or adds an empty pair at the cursor
+    fun wrap(name: String, base: ElementStyle = s) {
+        val c = cur()
+        val a = c.selection.min.coerceIn(0, c.text.length)
+        val z = c.selection.max.coerceIn(0, c.text.length)
+        val on = "{$name}"
+        val off = "{/$name}"
+        val t = c.text.substring(0, a) + on + c.text.substring(a, z) + off + c.text.substring(z)
+        field = TextFieldValue(t, if (a == z) TextRange(a + on.length) else TextRange(a, z + on.length + off.length))
+        onChange(base.copy(text = t))
+    }
+    // a picked symbol goes in exactly as it is; a brace is doubled so it shows as a brace
+    fun insertSymbol(cp: Int) {
+        val ch = String(Character.toChars(cp)).let { if (it == "{" || it == "}") it + it else it }
+        val c = cur()
+        val at = c.selection.max.coerceIn(0, c.text.length)
+        val t = c.text.substring(0, at) + ch + c.text.substring(at)
+        field = TextFieldValue(t, TextRange(at + ch.length))
+        onChange(s.copy(text = t))
+    }
+
+    // ---- the whole section ----
     Section("Section", initiallyOpen = true) {
         OutlinedTextField(
             value = s.name,
             onValueChange = { onChange(s.copy(name = it)) },
-            label = { Text("Name (only for you)") },
+            label = { Text("Name") },
             placeholder = { Text("Section ${index + 1}") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        if (index == 0) {
-            Hint("The first section always starts the first row.")
-        } else {
+        if (index > 0) {
             Choice(
                 "Place it",
-                listOf(Placement.NEW_ROW to "On a new row", Placement.NEXT_TO to "Next to the previous", Placement.ON_TOP to "On top of the previous"),
+                listOf(Placement.NEW_ROW to "New row", Placement.NEXT_TO to "Next to previous", Placement.ON_TOP to "On top of previous"),
                 s.placement,
             ) { onChange(s.copy(placement = it)) }
             if (s.placement != Placement.ON_TOP && s.anchor == null) {
                 ValueSlider(
-                    if (s.placement == Placement.NEW_ROW) "Gap above this row" else "Gap before this section",
+                    if (s.placement == Placement.NEW_ROW) "Gap above" else "Gap before",
                     s.gapBefore ?: sharedGap, -60f..120f, decimals = 0, unit = " dp",
                     onChange = { onChange(s.copy(gapBefore = it)) },
                 )
             }
         }
-        run {
-            SwitchRow("Anchor to a point", s.anchor != null, "Its Line up edge stays at a fixed point across the widget") {
-                onChange(s.copy(anchor = if (it) 50f else null))
-            }
-            s.anchor?.let { a ->
-                ValueSlider("Anchor", a, 0f..100f, decimals = 1, unit = "% of the width", default = 50f, onChange = { onChange(s.copy(anchor = it)) })
-                Hint("Line up (Position) picks the edge: Right puts its right edge at the anchor, Left its left edge, Center its middle. Nudge right adds space from the anchor.")
-            }
+        SwitchRow("Anchor to a point", s.anchor != null) { onChange(s.copy(anchor = if (it) 50f else null)) }
+        s.anchor?.let { a ->
+            ValueSlider("Anchor", a, 0f..100f, decimals = 1, unit = "% of width", default = 50f, onChange = { onChange(s.copy(anchor = it)) })
         }
+        Choice("Line up", listOf(Align.START to "Left", Align.CENTER to "Center", Align.END to "Right"), s.align) { onChange(s.copy(align = it)) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = { onMove(-1) }, enabled = index > 0) { Text("Move earlier") }
-            OutlinedButton(onClick = { onMove(1) }, enabled = index < count - 1) { Text("Move later") }
+            OutlinedButton(onClick = { onMove(-1) }, enabled = index > 0) { Text("Earlier") }
+            OutlinedButton(onClick = { onMove(1) }, enabled = index < count - 1) { Text("Later") }
             OutlinedButton(onClick = onDuplicate, enabled = count < MAX_SECTIONS) { Text("Duplicate") }
             OutlinedButton(onClick = { confirmDelete = true }, enabled = count > 1) { Text("Delete") }
         }
@@ -568,7 +699,6 @@ fun ElementEditor(
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Delete ${sectionTitle(s, index)}?") },
-            text = { Text("Its text and style go away. Copy style in the menu first if you might want it back.") },
             confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
         )
@@ -576,113 +706,104 @@ fun ElementEditor(
 
     Section("Text", initiallyOpen = true) {
         SwitchRow("Show this section", s.visible) { onChange(s.copy(visible = it)) }
-        var field by remember { mutableStateOf(TextFieldValue(s.text, TextRange(s.text.length))) }
-        LaunchedEffect(s.text) {
-            if (s.text != field.text) field = TextFieldValue(s.text, TextRange(s.text.length))
-        }
-        // Adds at the cursor (or the end) and never removes anything already there, even selected text.
-        fun insert(token: String) {
-            val cur = if (field.text == s.text) field else TextFieldValue(s.text, TextRange(s.text.length))
-            val at = cur.selection.max.coerceIn(0, cur.text.length)
-            val before = cur.text.getOrNull(at - 1)
-            val after = cur.text.getOrNull(at)
-            val add = (if (before != null && !before.isWhitespace()) " " else "") + token +
-                (if (after != null && !after.isWhitespace()) " " else "")
-            val t = cur.text.substring(0, at) + add + cur.text.substring(at)
-            field = TextFieldValue(t, TextRange(at + add.length))
-            onChange(s.copy(text = t))
-        }
-        // A picked symbol goes in exactly as it is; a brace is doubled so it shows as a brace.
-        // Wraps the selected text in {name}…{/name}, or adds an empty pair at the cursor.
-        fun wrap(name: String, base: ElementStyle = s) {
-            val cur = if (field.text == s.text) field else TextFieldValue(s.text, TextRange(s.text.length))
-            val a = cur.selection.min.coerceIn(0, cur.text.length)
-            val z = cur.selection.max.coerceIn(0, cur.text.length)
-            val on = "{$name}"
-            val off = "{/$name}"
-            val t = cur.text.substring(0, a) + on + cur.text.substring(a, z) + off + cur.text.substring(z)
-            field = TextFieldValue(t, if (a == z) TextRange(a + on.length) else TextRange(a, z + on.length + off.length))
-            onChange(base.copy(text = t))
-        }
-        fun insertSymbol(cp: Int) {
-            val ch = String(Character.toChars(cp)).let { if (it == "{" || it == "}") it + it else it }
-            val cur = if (field.text == s.text) field else TextFieldValue(s.text, TextRange(s.text.length))
-            val at = cur.selection.max.coerceIn(0, cur.text.length)
-            val t = cur.text.substring(0, at) + ch + cur.text.substring(at)
-            field = TextFieldValue(t, TextRange(at + ch.length))
-            onChange(s.copy(text = t))
-        }
-        val err = remember(s.text, s.tags) { Template.error(s.text, s.tags.map { it.name }) }
+        val err = remember(s.text, styles) { Template.error(s.text, styles) }
         val shows = Tags.render(s, now, snap)
+        val markup = Markup(
+            styles.toSet(),
+            MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer, MaterialTheme.colorScheme.primary,
+        )
         OutlinedTextField(
             value = field,
             onValueChange = { field = it; if (it.text != s.text) onChange(s.copy(text = it.text)) },
-            label = { Text("Text") },
             isError = err != null,
             supportingText = {
                 Text(
                     err ?: when {
-                        shows == null -> "Hidden right now: its variables are all empty"
+                        shows == null -> "Hidden now: its variables are empty"
                         shows.isEmpty() -> "Type words, add variables, or both"
                         else -> "Shows: " + Template.plain(shows).replace("\n", " ↵ ")
                     },
                 )
             },
             textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = sectionFamily),
+            visualTransformation = markup,
             modifier = Modifier.fillMaxWidth(),
             maxLines = 5,
         )
-        Hint("Tap an example or a variable to add it where the cursor is. Nothing already in the text is removed.")
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            textPresets.forEach { p ->
-                SuggestionChip(onClick = { insert(p) }, label = { Text(p.replace("\n", "↵")) })
+        if (styles.isNotEmpty()) {
+            Text("Styles", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                styles.forEach { name -> StyleTagChip(name) { wrap(name); styleTab = name } }
             }
         }
         Row {
-            TextButton(onClick = { showVars = !showVars }) { Text(if (showVars) "Hide variables" else "Insert a variable") }
+            TextButton(onClick = { showVars = !showVars }) { Text(if (showVars) "Hide variables" else "Variables") }
             TextButton(onClick = { showSymbols = true }) { Text("Symbols") }
-            Box {
-                TextButton(onClick = { tagMenu = true }) { Text("Tag") }
-                DropdownMenu(expanded = tagMenu, onDismissRequest = { tagMenu = false }) {
-                    Tags.listed(s).forEach { name ->
-                        DropdownMenuItem(text = { Text("{$name}") }, onClick = { tagMenu = false; wrap(name) })
-                    }
-                    DropdownMenuItem(text = { Text("New tag") }, onClick = {
-                        tagMenu = false
-                        val n = Tags.freeName(s)
-                        wrap(n, s.copy(tags = s.tags + TagStyle(n)))
-                        styling = n
-                    })
-                }
-            }
+            TextButton(onClick = { showFormats = !showFormats }) { Text("Format codes") }
         }
         if (showSymbols) {
             SymbolPicker(s.font, s.ttcIndex, fontsVersion, onPick = { insertSymbol(it) }, onDismiss = { showSymbols = false })
         }
-        if (showVars) VariableList("", now, snap) { insert(it) }
-        TextButton(onClick = { showHelp = !showHelp }) { Text(if (showHelp) "Hide format codes" else "Time and date format codes") }
-        if (showHelp) {
+        if (showVars) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                textPresets.forEach { p -> SuggestionChip(onClick = { insert(p) }, label = { Text(p.replace("\n", "↵")) }) }
+            }
+            VariableList("", now, snap) { insert(it) }
+        }
+        if (showFormats) {
             Text(FORMAT_HELP, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
         }
-        Choice("Letter case", listOf(TextCase.AS_IS to "As is", TextCase.UPPER to "UPPER", TextCase.LOWER to "lower", TextCase.TITLE to "Title"), s.textCase) {
-            onChange(s.copy(textCase = it))
+    }
+
+    Section("Position and size") {
+        Choice(
+            "Size it by",
+            listOf(BoxMode.FONT to "Font spacing", BoxMode.LETTERS to "The letters", BoxMode.LINE to "Full line"),
+            s.box,
+        ) { onChange(s.copy(boxMode = it)) }
+        ValueSlider("Line height", s.lineHeight, 0.4f..2.5f, decimals = 2, unit = "×", default = 1f,
+            onChange = { onChange(s.copy(lineHeight = it)) })
+        ValueSlider("Rotate", s.rotation, -180f..180f, decimals = 0, unit = "°", default = 0f, onChange = { onChange(s.copy(rotation = it)) })
+        ValueSlider("Nudge right", s.offsetX, -300f..300f, decimals = 0, unit = " dp", default = 0f, onChange = { onChange(s.copy(offsetX = it)) })
+        ValueSlider("Nudge down", s.offsetY, -300f..300f, decimals = 0, unit = " dp", default = 0f, onChange = { onChange(s.copy(offsetY = it)) })
+    }
+
+    Section("Background") {
+        val on = android.graphics.Color.alpha(s.boxColor) > 0
+        SwitchRow("Background", on) { onChange(s.copy(boxColor = if (it) 0x66000000 else 0)) }
+        if (on) {
+            ColorRow("Color", s.boxColor) { onChange(s.copy(boxColor = it)) }
+            ValueSlider("Padding left and right", s.boxPadX, 0f..60f, decimals = 0, unit = " dp", default = 10f, onChange = { onChange(s.copy(boxPadX = it)) })
+            ValueSlider("Padding top and bottom", s.boxPadY, 0f..60f, decimals = 0, unit = " dp", default = 4f, onChange = { onChange(s.copy(boxPadY = it)) })
+            ValueSlider("Corner radius", s.boxRadius, 0f..80f, decimals = 0, unit = " dp", default = 12f, onChange = { onChange(s.copy(boxRadius = it)) })
         }
     }
 
-    TextStyleSections(s, tag = false, fontsVersion = fontsVersion, onImport = onImport, onChange = onChange)
-
-    Section("Tags", initiallyOpen = Tags.listed(s).isNotEmpty()) {
-        Hint("Give part of the text its own font, size, color or any other look. Select text, tap Tag, and pick one. Typing {name}…{/name} works too.")
-        Tags.listed(s).forEach { name ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("{$name}", Modifier.weight(1f), fontFamily = FontFamily.Monospace)
-                TextButton(onClick = { styling = name }) { Text("Style") }
-                TextButton(onClick = { renaming = name }) { Text("Rename") }
-                TextButton(onClick = { onChange(Tags.delete(s, name)) }) { Text("Delete") }
-            }
+    // ---- styles: Master is the section's own look; each other tab is a style for tagged text ----
+    val tab = styleTab?.takeIf { it in styles }
+    val tabs = listOf<String?>(null) + styles
+    Spacer(Modifier.height(8.dp))
+    ScrollableTabRow(selectedTabIndex = tabs.indexOf(tab).coerceAtLeast(0), edgePadding = 12.dp) {
+        tabs.forEach { name ->
+            Tab(selected = tab == name, onClick = { styleTab = name }, text = { Text(name ?: "Master", maxLines = 1) })
         }
-        OutlinedButton(onClick = { val n = Tags.freeName(s); onChange(s.copy(tags = s.tags + TagStyle(n))); styling = n }) { Text("Add a tag") }
+        Tab(selected = false, onClick = {
+            val n = Tags.freeName(s)
+            wrap(n, s.copy(tags = s.tags + TagStyle(n)))
+            styleTab = n
+        }, text = { Text("+", fontWeight = FontWeight.Bold) })
     }
+    if (tab != null) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("{$tab}", Modifier.weight(1f), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.tertiary)
+            TextButton(onClick = { renaming = tab }) { Text("Rename") }
+            TextButton(onClick = { onChange(Tags.delete(s, tab)); styleTab = null }) { Text("Delete") }
+        }
+        StyleGroups(Tags.look(s, tab), fontsVersion, onImport) { onChange(Tags.withLook(s, tab, it)) }
+    } else {
+        StyleGroups(s, fontsVersion, onImport, onChange)
+    }
+
     renaming?.let { old ->
         var v by remember(old) { mutableStateOf(old) }
         val err = if (v == old) null else Tags.nameError(s, v, old)
@@ -695,60 +816,39 @@ fun ElementEditor(
                     onValueChange = { v = it.trim().lowercase() },
                     singleLine = true,
                     isError = err != null,
-                    supportingText = { Text(err ?: "The text's {$old} and {/$old} change too.") },
+                    supportingText = { err?.let { Text(it) } },
                 )
             },
-            confirmButton = { TextButton(enabled = err == null, onClick = { if (v != old) onChange(Tags.rename(s, old, v)); renaming = null }) { Text("Rename") } },
+            confirmButton = {
+                TextButton(enabled = err == null, onClick = {
+                    if (v != old) { onChange(Tags.rename(s, old, v)); styleTab = v }
+                    renaming = null
+                }) { Text("Rename") }
+            },
             dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } },
         )
     }
-
-    Section("Background") {
-        val on = android.graphics.Color.alpha(s.boxColor) > 0
-        SwitchRow("Background behind this section", on, "A colored box around the text, with its own padding and corners") {
-            onChange(s.copy(boxColor = if (it) 0x66000000 else 0))
-        }
-        if (on) {
-            ColorRow("Color", s.boxColor) { onChange(s.copy(boxColor = it)) }
-            ValueSlider("Padding left and right", s.boxPadX, 0f..60f, decimals = 0, unit = " dp", default = 10f, onChange = { onChange(s.copy(boxPadX = it)) })
-            ValueSlider("Padding top and bottom", s.boxPadY, 0f..60f, decimals = 0, unit = " dp", default = 4f, onChange = { onChange(s.copy(boxPadY = it)) })
-            ValueSlider("Corner radius", s.boxRadius, 0f..80f, decimals = 0, unit = " dp", default = 12f, onChange = { onChange(s.copy(boxRadius = it)) })
-            Hint("Size the section by (Spacing and shape) decides what the box is drawn around.")
-        }
-    }
-
-    Section("Position") {
-        Choice("Line up", listOf(Align.START to "Left", Align.CENTER to "Center", Align.END to "Right"), s.align) { onChange(s.copy(align = it)) }
-        Hint("Lines up the lines of a multi-line text. When this section starts a row, it also lines the whole row up left, center or right. On top of another section, it lines it up inside that one.")
-        ValueSlider("Rotate", s.rotation, -180f..180f, decimals = 0, unit = "°", default = 0f, onChange = { onChange(s.copy(rotation = it)) })
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(-90f, -45f, 0f, 45f, 90f, 180f).forEach { a ->
-                FilterChip(selected = s.rotation == a, onClick = { onChange(s.copy(rotation = a)) }, label = { Text(fmtNum(a, 0) + "°") })
-            }
-        }
-        Hint("Turns the section around its center, clockwise. The row makes room for the turned section.")
-        ValueSlider("Nudge right", s.offsetX, -300f..300f, decimals = 0, unit = " dp", default = 0f, onChange = { onChange(s.copy(offsetX = it)) })
-        ValueSlider("Nudge down", s.offsetY, -300f..300f, decimals = 0, unit = " dp", default = 0f, onChange = { onChange(s.copy(offsetY = it)) })
-    }
-
 }
 
 /**
- * Every setting for how letters look. A section shows them for its own text; a tag shows the same
- * controls, starting from the section's values, for its part of the text.
+ * One style's settings, in two groups. Font features are what the font itself draws: which font,
+ * its size, weight, width, italic, axes, spacing and case. Font effects are drawn onto the letters
+ * by the phone: color, opacity, fake bold, slant, outline and shadow.
  */
 @Composable
-private fun TextStyleSections(t: ElementStyle, tag: Boolean, fontsVersion: Int, onImport: () -> Unit, onChange: (ElementStyle) -> Unit) {
+private fun StyleGroups(t: ElementStyle, fontsVersion: Int, onImport: () -> Unit, onChange: (ElementStyle) -> Unit) {
     val ctx = LocalContext.current
     val info = remember(t.font, t.ttcIndex, fontsVersion) { Fonts.info(ctx, t.font, t.ttcIndex) }
     var picking by remember { mutableStateOf(false) }
-    Section("Font", initiallyOpen = true) {
+
+    Section("Font features", initiallyOpen = true) {
         val family = remember(t.font, t.ttcIndex, fontsVersion) { FontFamily(Fonts.base(ctx, t.font, t.ttcIndex)) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(Fonts.label(ctx, t.font, t.ttcIndex), style = MaterialTheme.typography.bodySmall)
                 if (Fonts.missing(ctx, t.font)) {
-                    Hint("Not on this phone yet. Showing " + Fonts.label(ctx, t.fallbackFont ?: "sys:sans-serif") + " until you import " + t.font.removePrefix("file:") + ".")
+                    Text("Not on this phone. Showing " + Fonts.label(ctx, t.fallbackFont ?: "sys:sans-serif") + ".",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
                 Text("12:45 Wed", fontFamily = family, fontSize = 26.sp, maxLines = 1)
             }
@@ -756,40 +856,30 @@ private fun TextStyleSections(t: ElementStyle, tag: Boolean, fontsVersion: Int, 
         }
         val faces = info?.faceCount ?: 1
         if (faces > 1) {
-            ValueSlider("Face in this collection", t.ttcIndex.toFloat(), 0f..(faces - 1).toFloat(), steps = (faces - 2).coerceAtLeast(0), decimals = 0,
+            ValueSlider("Face", t.ttcIndex.toFloat(), 0f..(faces - 1).toFloat(), steps = (faces - 2).coerceAtLeast(0), decimals = 0,
                 onChange = { onChange(t.copy(ttcIndex = it.roundToInt(), axes = emptyMap())) })
         }
-        ValueSlider("Size", t.size, 4f..240f, unit = " dp", decimals = 0,
-            onChange = { onChange(t.copy(size = it)) })
+        ValueSlider("Size", t.size, 4f..240f, unit = " dp", decimals = 0, onChange = { onChange(t.copy(size = it)) })
         val wAxis = info?.axes?.firstOrNull { it.tag == "wght" && it.max > it.min }
         if (wAxis != null) {
-            ValueSlider("Weight (variable)", t.weight.toFloat(), wAxis.min..wAxis.max, decimals = 0, default = wAxis.default,
+            ValueSlider("Weight", t.weight.toFloat(), wAxis.min..wAxis.max, decimals = 0, default = wAxis.default,
                 onChange = { onChange(t.copy(weight = it.roundToInt())) })
         } else {
             ValueSlider("Weight", t.weight.toFloat(), 100f..900f, steps = 7, decimals = 0, default = 400f,
                 onChange = { onChange(t.copy(weight = it.roundToInt())) })
         }
         StretchControls(t, info, fontsVersion, onChange)
-        val hasItal = info?.axes?.any { it.tag == "ital" } == true
-        SwitchRow("Italic", t.italic, if (hasItal) "Uses the font's italic axis" else "Uses the italic style if the font has one, otherwise leans the letters") {
-            onChange(t.copy(italic = it))
+        SwitchRow("Italic", t.italic) { onChange(t.copy(italic = it)) }
+        ValueSlider("Letter spacing", t.letterSpacing, -0.3f..1f, decimals = 2, unit = " em", default = 0f,
+            onChange = { onChange(t.copy(letterSpacing = it)) })
+        Choice("Case", listOf(TextCase.AS_IS to "As is", TextCase.UPPER to "UPPER", TextCase.LOWER to "lower", TextCase.TITLE to "Title"), t.textCase) {
+            onChange(t.copy(textCase = it))
         }
-        SwitchRow("Fake bold", t.fakeBold, "Thickens any font, even one without a bold") { onChange(t.copy(fakeBold = it)) }
-    }
-
-    Section("Variable axes") {
         val axes = info?.axes.orEmpty().filter { it.tag != "wght" && it.tag != "ital" && it.tag != "wdth" }
-        if (info?.axes.orEmpty().any { it.tag == "wdth" }) {
-            Hint("Weight, Italic and Stretch in the Font section drive this font's wght, ital and wdth axes.")
-        }
-        if (info?.axes.isNullOrEmpty()) {
-            Hint("This font has no variable axes. Variable fonts (for example Roboto Flex, Recursive or Inter) get a slider for each axis here. You can still set an axis by its tag below.")
-        }
         axes.forEach { a ->
             val range = if (a.max > a.min) a.min..a.max else a.min..(a.min + 1f)
             ValueSlider(
-                "${a.name} (${a.tag})" + if (a.hidden) " · hidden" else "",
-                t.axes[a.tag] ?: a.default, range,
+                "${a.name} (${a.tag})", t.axes[a.tag] ?: a.default, range,
                 default = a.default,
                 decimals = if (a.max - a.min > 20f) 0 else 2,
                 onChange = { onChange(t.copy(axes = t.axes + (a.tag to it))) },
@@ -802,59 +892,39 @@ private fun TextStyleSections(t: ElementStyle, tag: Boolean, fontsVersion: Int, 
                 TextButton(onClick = { onChange(t.copy(axes = t.axes - tag)) }) { Text("Remove") }
             }
         }
-        AddPair("opsz", "36", "Add") { tag, v -> onChange(t.copy(axes = t.axes + (tag to v))) }
     }
 
-    Section(if (tag) "Spacing, shape and case" else "Spacing and shape") {
-        ValueSlider("Letter spacing", t.letterSpacing, -0.3f..1f, decimals = 2, unit = " em", default = 0f,
-            onChange = { onChange(t.copy(letterSpacing = it)) })
-        if (!tag) ValueSlider("Line height (for formats with a new line)", t.lineHeight, 0.4f..2.5f, decimals = 2, unit = "×", default = 1f,
-            onChange = { onChange(t.copy(lineHeight = it)) })
-        ValueSlider("Slant", t.slant, -1f..1f, decimals = 2, default = 0f,
-            onChange = { onChange(t.copy(slant = it)) })
-        if (!tag) {
-            Choice(
-                "Size the section by",
-                listOf(BoxMode.FONT to "Font spacing", BoxMode.LETTERS to "The letters", BoxMode.LINE to "Full line height"),
-                t.box,
-            ) { onChange(t.copy(boxMode = it)) }
-            Hint(
-                when (t.box) {
-                    BoxMode.FONT -> "Uses the font's own spacing, so sections next to each other read like one string and stay put as the digits change."
-                    BoxMode.LETTERS -> "Hugs the drawn letters, so the space around it changes with the text (an 11 is narrower than a 20)."
-                    BoxMode.LINE -> "Uses the font's full line height and its spacing."
-                },
-            )
-        } else {
-            Choice("Letter case", listOf(TextCase.AS_IS to "As is", TextCase.UPPER to "UPPER", TextCase.LOWER to "lower", TextCase.TITLE to "Title"), t.textCase) {
-                onChange(t.copy(textCase = it))
+    Section("Font effects", initiallyOpen = true) {
+        SwitchRow("Fill", t.fillEnabled) { onChange(t.copy(fillEnabled = it)) }
+        if (t.fillEnabled) {
+            Choice(null, listOf(FillMode.SOLID to "Solid", FillMode.GRADIENT to "Gradient"), t.fillMode) { onChange(t.copy(fillMode = it)) }
+            ColorRow(if (t.fillMode == FillMode.GRADIENT) "First color" else "Color", t.color) { onChange(t.copy(color = it)) }
+            if (t.fillMode == FillMode.GRADIENT) {
+                ColorRow("Second color", t.color2) { onChange(t.copy(color2 = it)) }
+                ValueSlider("Angle", t.gradientAngle, 0f..360f, decimals = 0, unit = "°", default = 90f,
+                    onChange = { onChange(t.copy(gradientAngle = it)) })
             }
         }
-    }
-
-    Section("Color") {
-        SwitchRow("Fill the letters", t.fillEnabled, "Off with an outline gives hollow letters") { onChange(t.copy(fillEnabled = it)) }
-        Choice(null, listOf(FillMode.SOLID to "Solid", FillMode.GRADIENT to "Gradient"), t.fillMode) { onChange(t.copy(fillMode = it)) }
-        ColorRow(if (t.fillMode == FillMode.GRADIENT) "First color" else "Color", t.color) { onChange(t.copy(color = it)) }
-        if (t.fillMode == FillMode.GRADIENT) {
-            ColorRow("Second color", t.color2) { onChange(t.copy(color2 = it)) }
-            ValueSlider("Angle (0° left to right, 90° top to bottom)", t.gradientAngle, 0f..360f, decimals = 0, unit = "°", default = 90f,
-                onChange = { onChange(t.copy(gradientAngle = it)) })
-        }
         ValueSlider("Opacity", t.opacity, 0f..1f, decimals = 2, default = 1f, onChange = { onChange(t.copy(opacity = it)) })
-    }
-
-    Section("Outline") {
-        ValueSlider("Width", t.strokeWidth, 0f..20f, decimals = 1, unit = " dp", default = 0f, onChange = { onChange(t.copy(strokeWidth = it)) })
-        ColorRow("Color", t.strokeColor) { onChange(t.copy(strokeColor = it)) }
-    }
-
-    Section("Shadow and glow") {
-        Hint("A blur with no offset gives a glow.")
-        ValueSlider("Blur", t.shadowRadius, 0f..25f, decimals = 1, unit = " dp", default = 0f, onChange = { onChange(t.copy(shadowRadius = it)) })
-        ValueSlider("Move right", t.shadowDx, -30f..30f, decimals = 1, unit = " dp", default = 0f, onChange = { onChange(t.copy(shadowDx = it)) })
-        ValueSlider("Move down", t.shadowDy, -30f..30f, decimals = 1, unit = " dp", default = 0f, onChange = { onChange(t.copy(shadowDy = it)) })
-        ColorRow("Color", t.shadowColor) { onChange(t.copy(shadowColor = it)) }
+        SwitchRow("Fake bold", t.fakeBold) { onChange(t.copy(fakeBold = it)) }
+        ValueSlider("Slant", t.slant, -1f..1f, decimals = 2, default = 0f, onChange = { onChange(t.copy(slant = it)) })
+        val outline = t.strokeWidth > 0f
+        SwitchRow("Outline", outline) { onChange(t.copy(strokeWidth = if (it) 2f else 0f)) }
+        if (outline) {
+            ValueSlider("Width", t.strokeWidth, 0.5f..20f, decimals = 1, unit = " dp", default = 2f, onChange = { onChange(t.copy(strokeWidth = it)) })
+            ColorRow("Color", t.strokeColor) { onChange(t.copy(strokeColor = it)) }
+        }
+        val shadow = Renderer.hasShadow(t)
+        SwitchRow("Shadow or glow", shadow) {
+            onChange(if (it) t.copy(shadowRadius = 6f, shadowColor = if (android.graphics.Color.alpha(t.shadowColor) == 0) 0x99000000.toInt() else t.shadowColor)
+                else t.copy(shadowRadius = 0f, shadowDx = 0f, shadowDy = 0f))
+        }
+        if (shadow) {
+            ValueSlider("Blur", t.shadowRadius, 0f..25f, decimals = 1, unit = " dp", default = 0f, onChange = { onChange(t.copy(shadowRadius = it)) })
+            ValueSlider("Move right", t.shadowDx, -30f..30f, decimals = 1, unit = " dp", default = 0f, onChange = { onChange(t.copy(shadowDx = it)) })
+            ValueSlider("Move down", t.shadowDy, -30f..30f, decimals = 1, unit = " dp", default = 0f, onChange = { onChange(t.copy(shadowDy = it)) })
+            ColorRow("Color", t.shadowColor) { onChange(t.copy(shadowColor = it)) }
+        }
     }
 
     if (picking) {
@@ -965,18 +1035,6 @@ private fun StretchControls(s: ElementStyle, info: FontInfo?, fontsVersion: Int,
             )
         }
     }
-    Hint(
-        when {
-            wdAxis != null ->
-                "Uses this font's width axis, ${pct(range.start)} to ${pct(range.endInclusive)}. The font draws the narrower or wider letters itself."
-            widths.size > 1 -> {
-                val used = Stretch.pick(widths, value) ?: own
-                "This family has faces at ${widths.joinToString(", ") { pct(it) }}. Like CSS, Stretch picks the closest face (now ${pct(used)}) and never squashes the letters."
-            }
-            else ->
-                "This font has one width only, so Stretch changes nothing, the same as in CSS. For other widths, use a variable font with a width axis, or import the family's condensed or expanded files too."
-        },
-    )
 }
 
 const val MAX_SECTIONS = 20

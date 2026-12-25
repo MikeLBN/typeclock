@@ -166,7 +166,7 @@ class TagsTest {
         assertNull(Tags.nameError(s, "big-2"))
         assertNull(Template.error(s.text, listOf("m")))
         assertNotNull(Template.error("{x}a{/x}"))
-        assertEquals("tag1", Tags.freeName(s))
+        assertEquals("style1", Tags.freeName(s))
     }
 
     @Test

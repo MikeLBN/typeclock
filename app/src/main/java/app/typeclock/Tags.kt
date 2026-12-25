@@ -81,7 +81,7 @@ object Tags {
     /** null when the name can be used, otherwise why not. */
     fun nameError(s: ElementStyle, name: String, renaming: String? = null): String? = when {
         !NAME.matches(name) -> "Use lowercase letters, digits and -, starting with a letter"
-        name != renaming && name in listed(s) -> "This section already has a tag called $name"
+        name != renaming && name in listed(s) -> "There's already a style called $name"
         Variables.known(name) -> "{$name} is a variable"
         else -> null
     }
@@ -89,8 +89,8 @@ object Tags {
     fun freeName(s: ElementStyle): String {
         val used = listed(s).toSet()
         var n = 1
-        while ("tag$n" in used) n++
-        return "tag$n"
+        while ("style$n" in used) n++
+        return "style$n"
     }
 
     private fun marks(name: String) = Regex("\\{\\s*(/?)\\s*" + Regex.escape(name) + "\\s*\\}", RegexOption.IGNORE_CASE)
