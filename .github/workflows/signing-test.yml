@@ -1,0 +1,108 @@
+name: signing test
+
+# Tries the switch to a new signing key on Android's emulator, with a throwaway key made here: the newest release
+# signed with the old key goes on first, then a build signed with the new key and a rotation record from the old one
+# (APK Signature Scheme v3), then a build signed with only the old key, which has to be refused.
+# It never ends red; how it went is in the run's summary and on the branch "signing-test".
+on:
+  push:
+    branches: [main]
+    paths: ['tools/rotation.py', '.github/workflows/signing-test.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  rotate:
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ANDROID_AVD_HOME: ${{ github.workspace }}/avd
+      IMAGE: "system-images;android-34;google_apis;x86_64"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Let the emulator use the processor directly
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.14.3
+
+      - name: Build and sign both ways
+        id: code
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir -p shots apks
+          # a version above every release, so only the signature can make an install fail
+          GITHUB_RUN_NUMBER=900 gradle assembleRelease --no-daemon -q
+          cp app/build/outputs/apk/release/*.apk apks/oldkey.apk
+          gh release download --pattern '*.apk' --dir old && ls old
+          signer=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
+          echo "apksigner: $signer $($signer --version)" | tee -a shots/sign.log
+          keytool -genkeypair -keystore new.p12 -storetype PKCS12 -alias typeclock -keyalg RSA -keysize 3072 -validity 20000 \
+            -dname "CN=Typeclock test" -storepass testpass -keypass testpass 2>/dev/null
+          old="--ks app/typeclock.jks --ks-pass pass:typeclock --ks-key-alias typeclock --key-pass pass:typeclock"
+          new="--ks new.p12 --ks-pass pass:testpass --ks-key-alias typeclock --key-pass pass:testpass"
+          $signer rotate --out lineage.bin --old-signer $old --set-rollback false --new-signer $new 2>&1 | tee -a shots/sign.log
+          # the way later builds would sign: the new key alone, with the rotation record
+          if $signer sign $new --lineage lineage.bin --rotation-min-sdk-version 28 --v4-signing-enabled false --out apks/rotated.apk apks/oldkey.apk 2>&1 | tee -a shots/sign.log; [ -f apks/rotated.apk ]; then
+            echo "signed with the new key alone" | tee -a shots/sign.log
+          else
+            $signer sign $old --next-signer $new --lineage lineage.bin --rotation-min-sdk-version 28 --v4-signing-enabled false --out apks/rotated.apk apks/oldkey.apk 2>&1 | tee -a shots/sign.log
+            echo "signed with the old key, then the new one" | tee -a shots/sign.log
+          fi
+          $signer verify -v --print-certs apks/rotated.apk 2>&1 | grep -vi 'warning' | head -40 | tee -a shots/sign.log
+          $signer lineage --in lineage.bin --print-certs -v 2>&1 | head -30 | tee -a shots/sign.log
+
+      - name: Start the emulator
+        id: start
+        if: steps.code.outcome == 'success'
+        continue-on-error: true
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          mkdir -p "$ANDROID_AVD_HOME"
+          (yes || true) | sdkmanager --install emulator platform-tools "$IMAGE" > /dev/null
+          echo no | avdmanager create avd -n phone -k "$IMAGE" -d pixel_6 --force
+          printf 'hw.keyboard=yes\nhw.gpu.enabled=yes\nhw.gpu.mode=swiftshader_indirect\nhw.ramSize=4096\n' >> "$ANDROID_AVD_HOME/phone.avd/config.ini"
+          for try in 1 2 3; do
+            nohup emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+            timeout 200 bash -c 'adb wait-for-device; until [ "$(timeout 10 adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done' && exit 0
+            echo "try $try didn't start"; tail -5 emulator.log
+            pkill -9 -f qemu-system || true; adb kill-server; sleep 5
+          done
+          exit 1
+
+      - name: Update on the emulator
+        id: take
+        if: steps.start.outcome == 'success'
+        continue-on-error: true
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          sleep 20
+          python3 -u tools/rotation.py old/*.apk shots apks/rotated.apk apks/oldkey.apk 2>&1 | tee shots/script.log; exit ${PIPESTATUS[0]}
+
+      - name: Keep the results
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p shots
+          echo "build: ${{ steps.code.outcome }}, emulator: ${{ steps.start.outcome }}, script: ${{ steps.take.outcome }}, run ${{ github.run_number }} of ${{ github.sha }}" | tee shots/result.txt
+          grep -h 'RESULT' shots/script.log >> shots/result.txt || true
+          { echo '```'; cat shots/result.txt; cat shots/sign.log; tail -c 20000 shots/script.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
+          cd shots
+          git init -q && git checkout -q -b signing-test && git add .
+          git -c user.name=ci -c user.email=ci@typeclock commit -q -m "Signing test, run ${{ github.run_number }}"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" signing-test
