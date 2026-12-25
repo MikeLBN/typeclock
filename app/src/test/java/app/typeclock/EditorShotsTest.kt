@@ -33,7 +33,7 @@ import kotlin.math.roundToInt
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w411dp-h900dp-xhdpi")
+@Config(sdk = [28], qualifiers = "w411dp-h900dp-xhdpi")
 class EditorShotsTest {
     private val out = File("build/test-renders").also { it.mkdirs() }
     private val now = ZonedDateTime.of(2026, 12, 24, 20, 17, 0, 0, ZoneId.of("Europe/Warsaw"))
