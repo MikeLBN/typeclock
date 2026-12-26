@@ -25,11 +25,24 @@ jobs:
         with:
           gradle-version: 8.14.3
 
+      # The tests run on Android's own code, which Robolectric fetches from Maven Central. Keeping it between runs
+      # means fewer fetches, since Maven Central sometimes refuses them (HTTP 429, too many requests).
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('app/build.gradle.kts') }}
+          restore-keys: robolectric-
+
       - name: Test and build the APK
         id: build
         run: |
           set -o pipefail
-          gradle testReleaseUnitTest assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
+          if ! gradle testReleaseUnitTest assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log; then
+            # a refused download is not a failing test: wait and try once more
+            grep -q "Failed to fetch maven artifact" build.log || exit 1
+            sleep 60
+            gradle testReleaseUnitTest assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
+          fi
 
       # Once the secret TYPECLOCK_SIGNING_SEED is set, releases are signed with the key made from it (APK Signature
       # Scheme v3), with a rotation record from the old key so installed copies update without a reinstall.
