@@ -34,9 +34,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -75,6 +72,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.text.AnnotatedString
@@ -324,10 +322,10 @@ fun EditorScreen(id: Int, initial: WidgetStyle, onStyle: (WidgetStyle) -> Unit, 
         topBar = {
             TopAppBar(
                 title = { Text("${kind.title} widget") },
-                navigationIcon = { IconButton(onClick = onDone) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                navigationIcon = { IconButton(onClick = onDone) { Icon(painterResource(R.drawable.ic_fluent_arrow_left_24_regular), "Back") } },
                 actions = {
                     TextButton(onClick = onDone) { Text("Done") }
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
+                    IconButton(onClick = { menu = true }) { Icon(painterResource(R.drawable.ic_fluent_more_vertical_24_regular), "More") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("Copy style") }, onClick = {
                             menu = false
@@ -388,7 +386,12 @@ fun EditorScreen(id: Int, initial: WidgetStyle, onStyle: (WidgetStyle) -> Unit, 
                 Tab(selected = false, enabled = sections.size < MAX_SECTIONS, onClick = {
                     setSections(sections + newSection(sections.lastOrNull()))
                     tab = sections.size
-                }, text = { Text("+ Add") })
+                }, text = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(painterResource(R.drawable.ic_fluent_add_24_regular), null, Modifier.size(18.dp))
+                        Text("Add", Modifier.padding(start = 4.dp))
+                    }
+                })
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                 Spacer(Modifier.height(6.dp))
@@ -798,7 +801,7 @@ fun ElementEditor(
             val n = Tags.freeName(s)
             wrap(n, s.copy(tags = s.tags + TagStyle(n)))
             styleTab = n
-        }, text = { Text("+", fontWeight = FontWeight.Bold) })
+        }, icon = { Icon(painterResource(R.drawable.ic_fluent_add_24_regular), "New style") })
     }
     if (tab != null) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {

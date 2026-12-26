@@ -120,11 +120,27 @@ for _ in range(10):
     shell(f"input swipe {W // 2} {H * 85 // 100} {W // 2} {H * 55 // 100} 600")
     time.sleep(1.2)
 shot("editor-tabs")
-if press("\\+", wait=3, must=False):
+if press("New style", wait=3, must=False):
     time.sleep(2)
     shot("editor-new-style")
-    shell(f"input swipe {W // 2} {H * 40 // 100} {W // 2} {H * 75 // 100} 600")
-    time.sleep(1.5)
+    # back up to the text, so the new style tag shows in it and under it
+    for _ in range(8):
+        f = [m for m in screen() if m.get("class") == "android.widget.EditText"]
+        if f and bounds(f[0])[1] > H * 0.42 and bounds(f[0])[3] < H * 0.8:
+            break
+        shell(f"input swipe {W // 2} {H * 55 // 100} {W // 2} {H * 70 // 100} 600")
+        time.sleep(1.2)
     shot("editor-style-tag")
+
+# the same screens in dark mode
+shell("cmd uimode night yes")
+time.sleep(3)
+start()
+time.sleep(3)
+shot("app-widgets-dark")
+press("(?s).*Clock widget.*")
+time.sleep(5)
+shot("editor-dark")
+shell("cmd uimode night no")
 crashes()
 print("pictures:", sorted(taken))

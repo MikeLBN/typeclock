@@ -34,9 +34,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -65,6 +62,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -367,7 +365,7 @@ fun FontsScreen(onBack: () -> Unit) {
         topBar = {
             TopAppBar(
                 title = { Text("Fonts") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_fluent_arrow_left_24_regular), "Back") } },
                 actions = { TextButton(onClick = { importer.launch(arrayOf("*/*")) }) { Text("Add") } },
             )
         },
@@ -395,7 +393,7 @@ fun FontsScreen(onBack: () -> Unit) {
                             }.joinToString(" · ")
                             Hint(detail)
                         }
-                        IconButton(onClick = { deleting = ref }) { Icon(Icons.Filled.Delete, "Delete") }
+                        IconButton(onClick = { deleting = ref }) { Icon(painterResource(R.drawable.ic_fluent_delete_24_regular), "Delete") }
                     }
                 }
             }

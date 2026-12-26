@@ -25,6 +25,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Icon
+import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -84,7 +86,11 @@ fun Section(title: String, initiallyOpen: Boolean = false, content: @Composable 
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            Text(if (open) "▲" else "▼", style = MaterialTheme.typography.bodySmall)
+            Icon(
+                painterResource(if (open) R.drawable.ic_fluent_chevron_up_20_regular else R.drawable.ic_fluent_chevron_down_20_regular),
+                if (open) "Close" else "Open",
+                Modifier.size(20.dp),
+            )
         }
         if (open) Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), content = content)
     }
@@ -303,7 +309,7 @@ fun StepSlider(
         change(roundTo(snapped.coerceIn(range.start, range.endInclusive), decimals))
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        RepeatButton("−", "Decrease", value > range.start + step / 1000f) { nudge(-1) }
+        RepeatButton(R.drawable.ic_fluent_subtract_24_regular, "Decrease", value > range.start + step / 1000f) { nudge(-1) }
         Slider(
             value = value.coerceIn(range.start, range.endInclusive),
             onValueChange = { change(roundTo(it, decimals)) },
@@ -311,12 +317,12 @@ fun StepSlider(
             steps = steps,
             modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
         )
-        RepeatButton("+", "Increase", value < range.endInclusive - step / 1000f) { nudge(1) }
+        RepeatButton(R.drawable.ic_fluent_add_24_regular, "Increase", value < range.endInclusive - step / 1000f) { nudge(1) }
     }
 }
 
 @Composable
-private fun RepeatButton(text: String, description: String, enabled: Boolean, onStep: () -> Unit) {
+private fun RepeatButton(icon: Int, description: String, enabled: Boolean, onStep: () -> Unit) {
     val step by rememberUpdatedState(onStep)
     val canStep by rememberUpdatedState(enabled)
     val interaction = remember { MutableInteractionSource() }
@@ -341,7 +347,7 @@ private fun RepeatButton(text: String, description: String, enabled: Boolean, on
         enabled = enabled,
         interactionSource = interaction,
         modifier = Modifier.size(36.dp).semantics { contentDescription = description },
-    ) { Text(text, style = MaterialTheme.typography.titleMedium) }
+    ) { Icon(painterResource(icon), null, Modifier.size(18.dp)) }
 }
 
 /** Two short fields and an Add button, for things like a custom axis or feature. */

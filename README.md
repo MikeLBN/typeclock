@@ -97,4 +97,9 @@ It is not an official product of Anthropic or of any company whose products it w
 - [Kotlin](https://kotlinlang.org) (Apache 2.0) and the Android Gradle Plugin
 - [Jetpack Compose](https://developer.android.com/compose) with Material 3, and AndroidX Activity (Apache 2.0)
 - [kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization) (Apache 2.0)
+- [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons) (MIT): the app's interface icons, as vector
+  drawables named `ic_fluent_*` in `app/src/main/res/drawable`. Copyright (c) 2020 Microsoft Corporation. Licensed under
+  the MIT License: permission is granted, free of charge, to use, copy, modify, merge, publish, distribute, sublicense
+  and/or sell copies, provided the copyright notice and permission notice are included; the icons are provided "as is",
+  without warranty of any kind. Full text: https://github.com/microsoft/fluentui-system-icons/blob/main/LICENSE
 - Tests only: [JUnit 4](https://junit.org/junit4/) and [Robolectric](https://robolectric.org)
